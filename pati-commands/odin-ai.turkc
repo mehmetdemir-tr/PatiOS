@@ -49,9 +49,15 @@ statik void extract_text(karakter *json, karakter *out, boyutlu outsz) basla
     *out = '\0';
     karakter *p = strstr(json, "\"text\":\"");
     eger (!p) basla
+        p = strstr(json, "\"text\": \"");
+        eger (p) p += 9;
+    bitir
+    yoksa basla
+        p += 8;
+    bitir
+    eger (!p) basla
         don;
     bitir
-    p += 8;
     eger (strncmp(p, "```", 3) == 0) basla
         p = strchr(p, '\n');
         eger (p) p++;
@@ -75,8 +81,6 @@ statik tamsayi is_dangerous(karakter *cmd) basla
     bitir
     eger (strstr(cmd, "rm -r") != BOS) don 1;
     eger (strstr(cmd, "rm -f") != BOS) don 1;
-    eger (strstr(cmd, "rm -rf /") != BOS) don 1;
-    eger (strstr(cmd, "rm -rf /*") != BOS) don 1;
     eger (strstr(cmd, "mkfs") != BOS) don 1;
     eger (strstr(cmd, "dd if=") != BOS) don 1;
     eger (strstr(cmd, "dd of=") != BOS) don 1;
@@ -98,7 +102,7 @@ bitir
 
 tamsayi ana_fonksiyon(tamsayi argc, karakter *argv[]) basla
     eger (argc < 3) basla
-        yazdir("Kullanım:\n");
+        yazdir("Kullanim:\n");
         yazdir("  odin-ai sohbet \"mesaj\"\n");
         yazdir("  odin-ai exec   \"komut\"\n");
         yazdir("  odin-ai servo  \"komut\"\n");
@@ -124,9 +128,30 @@ tamsayi ana_fonksiyon(tamsayi argc, karakter *argv[]) basla
 
     karakter *api_key = get_api_key();
     eger (!api_key) basla
-        yazdir("[Odin] Hata: API anahtarı bulunamadı.\n");
+        yazdir("[Odin AI] Hata: API anahtari bulunamadi.\n");
         free(komut);
         don 1;
+    bitir
+
+    eger (strcmp(mod, "exec") == 0) basla
+        eger (komut[0] == '/' || komut[0] == '.') basla
+            eger (is_dangerous(komut)) basla
+                yazdir("[Odin AI] GUVENLIK ENGELI: Tehlikeli komut algilandi ve ENGELLENDI!\n");
+                free(komut);
+                don 1;
+            bitir
+            yazdir("[Odin Exec] Dogrudan calistiriliyor: ");
+            yazdir(komut);
+            yazdir("\n");
+            tamsayi durum = system(komut);
+            yazdir("[Odin Exec] Bitti (kod: ");
+            karakter buf[8];
+            snprintf(buf, sizeof(buf), "%d", durum);
+            yazdir(buf);
+            yazdir(")\n");
+            free(komut);
+            don 0;
+        bitir
     bitir
 
     boyutlu esc_len = cmdlen * 2 + 1;
@@ -150,7 +175,7 @@ tamsayi ana_fonksiyon(tamsayi argc, karakter *argv[]) basla
     bitir
     eger (strcmp(mod, "exec") == 0) basla
         snprintf(prompt, sizeof(prompt),
-                 "Kullanici komutu: %s. Bu komutu PatiOS shell icin gercek bir shell komutuna cevir. Sadece komutu ver, baska sey yazma. JSON kullanma. GUVENLIK: rm -rf, dd, mkfs, format, chmod 777, fork bomb gibi YIKICI komutlari ASLA uretme. Sadece guvenli komutlar ver.");
+                 "Kullanici komutu: %s. Eger bu zaten bir shell komutu ise AYNEN geri ver. Degilse, bu doğal dil isteğini PatiOS shell icin gercek bir shell komutuna cevir. Sadece komutu ver, baska sey yazma. JSON kullanma. GUVENLIK: rm -rf, dd, mkfs, format, chmod 777, fork bomb gibi YIKICI komutlari ASLA uretme. Sadece guvenli komutlar ver.");
     bitir
     eger (strcmp(mod, "servo") == 0) basla
         snprintf(prompt, sizeof(prompt),
@@ -179,7 +204,7 @@ tamsayi ana_fonksiyon(tamsayi argc, karakter *argv[]) basla
 
     void *curl = curl_easy_init();
     eger (!curl) basla
-        yazdir("[Odin] Hata: cURL başlatılamadı.\n");
+        yazdir("[Odin AI] Hata: cURL baslatilamadi.\n");
         free(komut);
         free(escaped);
         free(payload);
@@ -208,7 +233,7 @@ tamsayi ana_fonksiyon(tamsayi argc, karakter *argv[]) basla
     CURLcode res = curl_easy_perform(curl);
 
     eger (res != CURLE_OK) basla
-        yazdir("[Odin] Hata: API isteği başarısız: ");
+        yazdir("[Odin AI] Hata: API istegi basarisiz: ");
         yazdir(curl_easy_strerror(res));
         yazdir("\n");
         free(komut);
@@ -225,7 +250,7 @@ tamsayi ana_fonksiyon(tamsayi argc, karakter *argv[]) basla
         extract_text(response, cevap, sizeof(cevap));
 
         eger (strcmp(mod, "sohbet") == 0) basla
-            yazdir("[Odin] ");
+            yazdir("[Odin AI] ");
             yazdir(cevap);
             yazdir("\n");
         bitir
@@ -240,10 +265,23 @@ tamsayi ana_fonksiyon(tamsayi argc, karakter *argv[]) basla
             bitir
             shell_cmd[k] = '\0';
 
+            eger (strcmp(shell_cmd, ".") == 0 || *shell_cmd == '\0') basla
+                boyutlu k2 = 0;
+                karakter *q2 = komut;
+                while (*q2 == ' ' || *q2 == '\t') q2++;
+                while (*q2 && *q2 != ' ' && *q2 != '\t' && k2 < sizeof(shell_cmd) - 1) basla
+                    shell_cmd[k2++] = *q2++;
+                bitir
+                shell_cmd[k2] = '\0';
+                eger (*shell_cmd == '\0') basla
+                    strcpy(shell_cmd, "ls");
+                bitir
+            bitir
+
             eger (*shell_cmd != '\0') basla
                 eger (is_dangerous(shell_cmd)) basla
-                    yazdir("[Odin] Güvenlik: Tehlikeli komut algılandı\n");
-                    yazdir("[Odin] Komut: ");
+                    yazdir("[Odin AI] GUVENLIK ENGELI: Tehlikeli komut algilandi ve ENGELLENDI!\n");
+                    yazdir("[Odin AI] Komut: ");
                     yazdir(shell_cmd);
                     yazdir("\n");
                 bitir
@@ -260,7 +298,7 @@ tamsayi ana_fonksiyon(tamsayi argc, karakter *argv[]) basla
                 bitir
             bitir
             eger (*shell_cmd == '\0') basla
-                yazdir("[Odin] Bos komut, calistirilmadi.\n");
+                yazdir("[Odin AI] Bos komut, calistirilmadi.\n");
             bitir
         bitir
 
@@ -286,7 +324,7 @@ tamsayi ana_fonksiyon(tamsayi argc, karakter *argv[]) basla
                 yazdir(")\n");
             bitir
             eger (*servo_cmd == '\0') basla
-                yazdir("[Servo] Bos komut, gonderilmedi.\n");
+                yazdir("[Odin Servo] Bos komut, gonderilmedi.\n");
             bitir
         bitir
 
