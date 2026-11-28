@@ -45,36 +45,71 @@ statik karakter *get_api_key(bosluk) basla
     don BOS;
 bitir
 
-statik void json_extract(karakter *json, karakter *key, karakter *out, boyutlu outsz) basla
-    karakter search[128];
-    snprintf(search, sizeof(search), "\"%s\":\"", key);
-    karakter *p = strstr(json, search);
+statik void extract_text(karakter *json, karakter *out, boyutlu outsz) basla
+    *out = '\0';
+    karakter *p = strstr(json, "\"text\":\"");
     eger (!p) basla
-        *out = '\0';
         don;
     bitir
-    p += strlen(search);
-    karakter *end = strchr(p, '"');
-    eger (!end) basla
-        *out = '\0';
-        don;
+    p += 8;
+    eger (strncmp(p, "```", 3) == 0) basla
+        p = strchr(p, '\n');
+        eger (p) p++;
     bitir
-    boyutlu len = (boyutlu)(end - p);
-    eger (len >= outsz) len = outsz - 1;
-    memcpy(out, p, len);
-    out[len] = '\0';
+    boyutlu i = 0;
+    while (*p && *p != '"' && *p != '\n' && i < outsz - 1) basla
+        eger (*p == '\\' && *(p + 1)) basla
+            p++;
+        bitir
+        out[i++] = *p++;
+    bitir
+    out[i] = '\0';
+    while (i > 0 && (out[i - 1] == ' ' || out[i - 1] == '\n' || out[i - 1] == '\r' || out[i - 1] == '`')) basla
+        out[--i] = '\0';
+    bitir
+bitir
+
+statik tamsayi is_dangerous(karakter *cmd) basla
+    eger (strstr(cmd, "rm -rf") != BOS) basla
+        eger (strstr(cmd, "/") != BOS) don 1;
+    bitir
+    eger (strstr(cmd, "rm -r") != BOS) don 1;
+    eger (strstr(cmd, "rm -f") != BOS) don 1;
+    eger (strstr(cmd, "rm -rf /") != BOS) don 1;
+    eger (strstr(cmd, "rm -rf /*") != BOS) don 1;
+    eger (strstr(cmd, "mkfs") != BOS) don 1;
+    eger (strstr(cmd, "dd if=") != BOS) don 1;
+    eger (strstr(cmd, "dd of=") != BOS) don 1;
+    eger (strstr(cmd, "> /dev/") != BOS) don 1;
+    eger (strstr(cmd, "chmod -R 777") != BOS) don 1;
+    eger (strstr(cmd, "chmod 777 /") != BOS) don 1;
+    eger (strstr(cmd, "chmod -R 000") != BOS) don 1;
+    eger (strstr(cmd, ":(){ :|:& };:") != BOS) don 1;
+    eger (strstr(cmd, "wget ") != BOS && strstr(cmd, " | sh") != BOS) don 1;
+    eger (strstr(cmd, "curl ") != BOS && strstr(cmd, " | sh") != BOS) don 1;
+    eger (strstr(cmd, "curl ") != BOS && strstr(cmd, " | bash") != BOS) don 1;
+    eger (strstr(cmd, "wget ") != BOS && strstr(cmd, " | bash") != BOS) don 1;
+    eger (strstr(cmd, "rm -rf .") != BOS) don 1;
+    eger (strstr(cmd, "rm -rf ~") != BOS) don 1;
+    eger (strstr(cmd, "rm -rf *") != BOS) don 1;
+    eger (strstr(cmd, "rm -rf --no-preserve-root") != BOS) don 1;
+    don 0;
 bitir
 
 tamsayi ana_fonksiyon(tamsayi argc, karakter *argv[]) basla
-    eger (argc < 2) basla
-        yazdir("Kullanim: odin-ai \"komut metni\"\n");
-        yazdir("Ornek: odin-ai \"masadaki kirmizi kutuyu alıp B noktasina Tasi\"\n");
+    eger (argc < 3) basla
+        yazdir("Kullanım:\n");
+        yazdir("  odin-ai sohbet \"mesaj\"\n");
+        yazdir("  odin-ai exec   \"komut\"\n");
+        yazdir("  odin-ai servo  \"komut\"\n");
         don 1;
     bitir
 
+    karakter *mod = argv[1];
+
     boyutlu cmdlen = 0;
     tamsayi i;
-    icin (i = 1; i < argc; i++) cmdlen += strlen(argv[i]) + 1;
+    icin (i = 2; i < argc; i++) cmdlen += strlen(argv[i]) + 1;
 
     karakter *komut = malloc(cmdlen + 1);
     eger (!komut) basla
@@ -82,14 +117,14 @@ tamsayi ana_fonksiyon(tamsayi argc, karakter *argv[]) basla
         don 1;
     bitir
     komut[0] = '\0';
-    icin (i = 1; i < argc; i++) basla
+    icin (i = 2; i < argc; i++) basla
         strcat(komut, argv[i]);
         eger (i < argc - 1) strcat(komut, " ");
     bitir
 
     karakter *api_key = get_api_key();
     eger (!api_key) basla
-        yazdir("[Odin AI] Hata: API anahtari bulunamadi.\n");
+        yazdir("[Odin] Hata: API anahtarı bulunamadı.\n");
         free(komut);
         don 1;
     bitir
@@ -108,7 +143,29 @@ tamsayi ana_fonksiyon(tamsayi argc, karakter *argv[]) basla
     bitir
     escaped[j] = '\0';
 
-    boyutlu payload_sz = strlen(escaped) + 256;
+    karakter prompt[1024];
+    eger (strcmp(mod, "sohbet") == 0) basla
+        snprintf(prompt, sizeof(prompt),
+                 "Kullanici: %s. Samimi ve kisa bir yanıt ver.", komut);
+    bitir
+    eger (strcmp(mod, "exec") == 0) basla
+        snprintf(prompt, sizeof(prompt),
+                 "Kullanici komutu: %s. Bu komutu PatiOS shell icin gercek bir shell komutuna cevir. Sadece komutu ver, baska sey yazma. JSON kullanma. GUVENLIK: rm -rf, dd, mkfs, format, chmod 777, fork bomb gibi YIKICI komutlari ASLA uretme. Sadece guvenli komutlar ver.");
+    bitir
+    eger (strcmp(mod, "servo") == 0) basla
+        snprintf(prompt, sizeof(prompt),
+                 "Kullanici komutu: %s. Bu komutu robot kola icin servo motor açılarına cevir. Yanıtın sadece 'servo-ctl <no> <derece>' formatında olsun. Ornek: servo-ctl 1 90");
+    bitir
+    eger (strcmp(mod, "sohbet") != 0 && strcmp(mod, "exec") != 0 && strcmp(mod, "servo") != 0) basla
+        yazdir("Bilinmeyen mod: ");
+        yazdir(mod);
+        yazdir("\n");
+        free(komut);
+        free(escaped);
+        don 1;
+    bitir
+
+    boyutlu payload_sz = strlen(escaped) + 1024;
     karakter *payload = malloc(payload_sz);
     eger (!payload) basla
         perror("malloc");
@@ -117,12 +174,12 @@ tamsayi ana_fonksiyon(tamsayi argc, karakter *argv[]) basla
         don 1;
     bitir
     snprintf(payload, payload_sz,
-             "{\"model\":\"%s\",\"input\":\"Kullanici komutu: %s. Bu komutu robot kola icin ACTION, OBJECTION ve TARGET olarak JSON cevap ver.\"}",
-             MODEL_NAME, escaped);
+             "{\"model\":\"%s\",\"input\":\"%s\"}",
+             MODEL_NAME, prompt);
 
     void *curl = curl_easy_init();
     eger (!curl) basla
-        yazdir("[Odin AI] Hata: cURL baslatilamadi.\n");
+        yazdir("[Odin] Hata: cURL başlatılamadı.\n");
         free(komut);
         free(escaped);
         free(payload);
@@ -151,36 +208,86 @@ tamsayi ana_fonksiyon(tamsayi argc, karakter *argv[]) basla
     CURLcode res = curl_easy_perform(curl);
 
     eger (res != CURLE_OK) basla
-        yazdir("[Odin AI] Hata: API istegi basarisiz: ");
+        yazdir("[Odin] Hata: API isteği başarısız: ");
         yazdir(curl_easy_strerror(res));
         yazdir("\n");
+        free(komut);
+        free(escaped);
+        free(payload);
+        don 1;
     bitir
+
     eger (response) basla
-        yazdir("[Odin AI] Ham cevap:\n");
-        yazdir(response);
-        yazdir("\n\n");
+        karakter *p = response;
+        while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
 
-        karakter action[64];
-        karakter obj[64];
-        karakter target[64];
-        json_extract(response, "action", action, sizeof(action));
-        json_extract(response, "objection", obj, sizeof(obj));
-        json_extract(response, "target", target, sizeof(target));
+        karakter cevap[1024];
+        extract_text(response, cevap, sizeof(cevap));
 
-        eger (*action) basla
-            yazdir("[Odin AI] Eylem: ");
-            yazdir(action);
+        eger (strcmp(mod, "sohbet") == 0) basla
+            yazdir("[Odin] ");
+            yazdir(cevap);
             yazdir("\n");
         bitir
-        eger (*obj) basla
-            yazdir("[Odin AI] Nesne: ");
-            yazdir(obj);
-            yazdir("\n");
+
+        eger (strcmp(mod, "exec") == 0) basla
+            karakter shell_cmd[512];
+            boyutlu k = 0;
+            karakter *q = cevap;
+            while (*q == ' ' || *q == '\t' || *q == '\n' || *q == '\r') q++;
+            while (*q && *q != '\n' && *q != '\r' && k < sizeof(shell_cmd) - 1) basla
+                shell_cmd[k++] = *q++;
+            bitir
+            shell_cmd[k] = '\0';
+
+            eger (*shell_cmd != '\0') basla
+                eger (is_dangerous(shell_cmd)) basla
+                    yazdir("[Odin] Güvenlik: Tehlikeli komut algılandı\n");
+                    yazdir("[Odin] Komut: ");
+                    yazdir(shell_cmd);
+                    yazdir("\n");
+                bitir
+                eger (!is_dangerous(shell_cmd)) basla
+                    yazdir("[Odin Exec] Calistiriliyor: ");
+                    yazdir(shell_cmd);
+                    yazdir("\n");
+                    tamsayi durum = system(shell_cmd);
+                    yazdir("[Odin Exec] Bitti (kod: ");
+                    karakter buf[8];
+                    snprintf(buf, sizeof(buf), "%d", durum);
+                    yazdir(buf);
+                    yazdir(")\n");
+                bitir
+            bitir
+            eger (*shell_cmd == '\0') basla
+                yazdir("[Odin] Bos komut, calistirilmadi.\n");
+            bitir
         bitir
-        eger (*target) basla
-            yazdir("[Odin AI] Hedef: ");
-            yazdir(target);
-            yazdir("\n");
+
+        eger (strcmp(mod, "servo") == 0) basla
+            karakter servo_cmd[256];
+            boyutlu k = 0;
+            karakter *q = cevap;
+            while (*q == ' ' || *q == '\t' || *q == '\n' || *q == '\r') q++;
+            while (*q && *q != '\n' && *q != '\r' && k < sizeof(servo_cmd) - 1) basla
+                servo_cmd[k++] = *q++;
+            bitir
+            servo_cmd[k] = '\0';
+
+            eger (*servo_cmd != '\0') basla
+                yazdir("[Odin Servo] Gonderiliyor: ");
+                yazdir(servo_cmd);
+                yazdir("\n");
+                tamsayi durum = system(servo_cmd);
+                yazdir("[Odin Servo] Bitti (kod: ");
+                karakter buf[8];
+                snprintf(buf, sizeof(buf), "%d", durum);
+                yazdir(buf);
+                yazdir(")\n");
+            bitir
+            eger (*servo_cmd == '\0') basla
+                yazdir("[Servo] Bos komut, gonderilmedi.\n");
+            bitir
         bitir
 
         free(response);
