@@ -1,0 +1,195 @@
+dahilet <stdio.h>
+dahilet <stdlib.h>
+dahilet <string.h>
+dahilet <curl/curl.h>
+
+#define API_URL "https://generativelanguage.googleapis.com/v1beta/interactions"
+#define API_REV "2026-05-20"
+#define MODEL_NAME "gemini-3.8-flash"
+#define MAX_RESP 8192
+
+statik boyutlu write_cb(void *ptr, boyutlu size, boyutlu nmemb, void *stream) basla
+    boyutlu total = size * nmemb;
+    karakter **buf = (karakter **)stream;
+    karakter *tmp = realloc(*buf, total + 1);
+    eger (!tmp) basla
+        don 0;
+    bitir
+    *buf = tmp;
+    memcpy(*buf, ptr, total);
+    (*buf)[total] = '\0';
+    don total;
+bitir
+
+statik karakter *get_api_key(bosluk) basla
+    karakter *key = getenv("ODIN_GEMINI_KEY");
+    eger (key && *key) basla
+        don key;
+    bitir
+    dosya *f = fopen("/etc/odin-ai.conf", "r");
+    eger (f) basla
+        statik karakter keybuf[256];
+        eger (fgets(keybuf, sizeof(keybuf), f)) basla
+            keybuf[strcspn(keybuf, "\n")] = '\0';
+            fclose(f);
+            eger (*keybuf) basla
+                karakter *esit = strchr(keybuf, '=');
+                eger (esit) basla
+                    don esit + 1;
+                bitir
+                don keybuf;
+            bitir
+        bitir
+        fclose(f);
+    bitir
+    don BOS;
+bitir
+
+statik void json_extract(karakter *json, karakter *key, karakter *out, boyutlu outsz) basla
+    karakter search[128];
+    snprintf(search, sizeof(search), "\"%s\":\"", key);
+    karakter *p = strstr(json, search);
+    eger (!p) basla
+        *out = '\0';
+        don;
+    bitir
+    p += strlen(search);
+    karakter *end = strchr(p, '"');
+    eger (!end) basla
+        *out = '\0';
+        don;
+    bitir
+    boyutlu len = (boyutlu)(end - p);
+    eger (len >= outsz) len = outsz - 1;
+    memcpy(out, p, len);
+    out[len] = '\0';
+bitir
+
+tamsayi ana_fonksiyon(tamsayi argc, karakter *argv[]) basla
+    eger (argc < 2) basla
+        yazdir("Kullanim: odin-ai \"komut metni\"\n");
+        yazdir("Ornek: odin-ai \"masadaki kirmizi kutuyu alıp B noktasina Tasi\"\n");
+        don 1;
+    bitir
+
+    boyutlu cmdlen = 0;
+    tamsayi i;
+    icin (i = 1; i < argc; i++) cmdlen += strlen(argv[i]) + 1;
+
+    karakter *komut = malloc(cmdlen + 1);
+    eger (!komut) basla
+        perror("malloc");
+        don 1;
+    bitir
+    komut[0] = '\0';
+    icin (i = 1; i < argc; i++) basla
+        strcat(komut, argv[i]);
+        eger (i < argc - 1) strcat(komut, " ");
+    bitir
+
+    karakter *api_key = get_api_key();
+    eger (!api_key) basla
+        yazdir("[Odin AI] Hata: API anahtari bulunamadi.\n");
+        free(komut);
+        don 1;
+    bitir
+
+    boyutlu esc_len = cmdlen * 2 + 1;
+    karakter *escaped = malloc(esc_len);
+    eger (!escaped) basla
+        perror("malloc");
+        free(komut);
+        don 1;
+    bitir
+    boyutlu j = 0;
+    icin (i = 0; i < cmdlen; i++) basla
+        eger (komut[i] == '"' || komut[i] == '\\') escaped[j++] = '\\';
+        escaped[j++] = komut[i];
+    bitir
+    escaped[j] = '\0';
+
+    boyutlu payload_sz = strlen(escaped) + 256;
+    karakter *payload = malloc(payload_sz);
+    eger (!payload) basla
+        perror("malloc");
+        free(komut);
+        free(escaped);
+        don 1;
+    bitir
+    snprintf(payload, payload_sz,
+             "{\"model\":\"%s\",\"input\":\"Kullanici komutu: %s. Bu komutu robot kola icin ACTION, OBJECTION ve TARGET olarak JSON cevap ver.\"}",
+             MODEL_NAME, escaped);
+
+    void *curl = curl_easy_init();
+    eger (!curl) basla
+        yazdir("[Odin AI] Hata: cURL baslatilamadi.\n");
+        free(komut);
+        free(escaped);
+        free(payload);
+        don 1;
+    bitir
+
+    karakter *response = NULL;
+
+    void *headers = NULL;
+    karakter key_header[300];
+    snprintf(key_header, sizeof(key_header), "x-goog-api-key: %s", api_key);
+    headers = curl_slist_append(headers, key_header);
+    headers = curl_slist_append(headers, "Content-Type: application/json");
+    karakter rev_header[64];
+    snprintf(rev_header, sizeof(rev_header), "Api-Revision: %s", API_REV);
+    headers = curl_slist_append(headers, rev_header);
+
+    curl_easy_setopt(curl, CURLOPT_URL, API_URL);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, payload);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_cb);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 15L);
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+
+    CURLcode res = curl_easy_perform(curl);
+
+    eger (res != CURLE_OK) basla
+        yazdir("[Odin AI] Hata: API istegi basarisiz: ");
+        yazdir(curl_easy_strerror(res));
+        yazdir("\n");
+    bitir
+    eger (response) basla
+        yazdir("[Odin AI] Ham cevap:\n");
+        yazdir(response);
+        yazdir("\n\n");
+
+        karakter action[64];
+        karakter obj[64];
+        karakter target[64];
+        json_extract(response, "action", action, sizeof(action));
+        json_extract(response, "objection", obj, sizeof(obj));
+        json_extract(response, "target", target, sizeof(target));
+
+        eger (*action) basla
+            yazdir("[Odin AI] Eylem: ");
+            yazdir(action);
+            yazdir("\n");
+        bitir
+        eger (*obj) basla
+            yazdir("[Odin AI] Nesne: ");
+            yazdir(obj);
+            yazdir("\n");
+        bitir
+        eger (*target) basla
+            yazdir("[Odin AI] Hedef: ");
+            yazdir(target);
+            yazdir("\n");
+        bitir
+
+        free(response);
+    bitir
+
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
+    free(komut);
+    free(escaped);
+    free(payload);
+    don 0;
+bitir
