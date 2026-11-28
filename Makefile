@@ -36,6 +36,12 @@ SAVE_C := recovery.c mkfs.c tar.c
 
 SKIP_C := init.c recovery.c shell.c bakkal_amca.c
 
+ODIN_AI_SRC := $(CMDDIR)/odin-ai.turkc
+ODIN_AI_BIN := odin-ai
+ODIN_TURKISH := aarch64-turkishc-musl
+ODIN_INC := -I $(CURDIR)/thirdparty/curl/include -I $(CURDIR)/thirdparty/mbedtls/install/include
+ODIN_LIB := -L $(CURDIR)/thirdparty/mbedtls/install/lib -lcurl -lmbedcrypto -lmbedtls -lmbedx509
+
 SRCS := $(sort $(wildcard $(CMDDIR)/*.c))
 CMDS := $(filter-out $(addprefix $(CMDDIR)/,$(SKIP_C)),$(SRCS))
 BINS := $(CMDS:.c=)
@@ -83,7 +89,7 @@ coreutils: root-check
 
 
 
-all: toolchain submodules banner $(DISK) compile fish mbedtls coreutils curl nodes move system init initramfs recovery rootfs.squashfs
+all: toolchain submodules banner $(DISK) compile fish mbedtls coreutils curl nodes odin-ai move system init initramfs recovery rootfs.squashfs
 
 toolchain:
 	@if [ -d "$(TOOLCHAIN_DIR)/bin" ]; then \
@@ -337,6 +343,14 @@ curl: root-check mbedtls
 	@printf "$(G)[+] Initialized curl.$(N)\n"
 
 
+odin-ai:
+	@if ! command -v $(ODIN_TURKISH) >/dev/null 2>&1; then \
+		printf "$(R)[-] $(ODIN_TURKISH) bulunamadı. TurkishC'yi kurun.$(N)" >&2; exit 1; \
+	fi
+	$(ODIN_TURKISH) $(ODIN_AI_SRC) -o $(ODIN_AI_BIN) $(ODIN_INC) $(ODIN_LIB)
+	@printf "$(G)[+] Odin AI Derlendi: $(ODIN_AI_BIN)$(N)\n"
+
+
 nodes: root-check
 	@printf "$(G)[*] Device nodes oluşturuluyor...$(N)\n"
 	rm -f $(ROOTFS)/dev/vda $(ROOTFS)/dev/vda? \
@@ -367,9 +381,15 @@ move: root-check
 		cp -f "$(CMDDIR)/shell" "$(ROOTFS)/lib/paticommands/"
 		rm -f "$(CMDDIR)/shell"
 	fi
+	if [ -f "$(ODIN_AI_BIN)" ]; then \
+		cp -f "$(ODIN_AI_BIN)" "$(ROOTFS)/bin/"; \
+		chmod +x "$(ROOTFS)/bin/$(ODIN_AI_BIN)"; \
+		printf "$(G)[+] Taşındı: $(ODIN_AI_BIN) -> $(ROOTFS)/bin/$(ODIN_AI_BIN)$(N)\n"; \
+	fi
 	for f in $(CMDDIR)/*; do
 		case "$$f" in
 			*.c) continue ;;
+			*.turkc) continue ;;
 		esac
 		if [ -f "$$f" ]; then
 			cp -f "$$f" "$(ROOTFS)/lib/paticommands/"
