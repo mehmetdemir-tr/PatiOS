@@ -5,7 +5,7 @@ dahilet <curl/curl.h>
 
 #define API_URL "https://generativelanguage.googleapis.com/v1beta/interactions"
 #define API_REV "2026-05-20"
-#define MODEL_NAME "gemini-3.8-flash"
+#define MODEL_NAME "gemini-3.5-flash-lite"
 #define MAX_RESP 8192
 
 statik boyutlu write_cb(void *ptr, boyutlu size, boyutlu nmemb, void *stream) basla
