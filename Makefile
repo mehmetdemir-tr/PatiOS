@@ -86,7 +86,7 @@ install_turkishc:
 		$(FAKEROOT) cp aarch64-turkishc-musl /usr/bin/
 	fi
 
-coreutils: root-check
+coreutils:
 	@if [ -f "$(ROOTFS)/bin/coreutils" ]; then \
 		printf "$(G)[+] Coreutils zaten kurulu, atlanıyor.$(N)\n"; \
 	else \
@@ -96,10 +96,10 @@ coreutils: root-check
 		RUSTFLAGS="-C target-feature=+crt-static" \
 		cargo build --manifest-path thirdparty/coreutils/Cargo.toml --release --target aarch64-unknown-linux-musl --no-default-features --features "$(COREUTILS_APPLETS)"; \
 		mkdir -p $(ROOTFS)/bin; \
-		cp -f thirdparty/coreutils/target/aarch64-unknown-linux-musl/release/coreutils $(ROOTFS)/bin/coreutils; \
-		chmod +x $(ROOTFS)/bin/coreutils; \
+		$(FAKEROOT) cp -f thirdparty/coreutils/target/aarch64-unknown-linux-musl/release/coreutils $(ROOTFS)/bin/coreutils; \
+		$(FAKEROOT) chmod +x $(ROOTFS)/bin/coreutils; \
 		for cmd in $(COREUTILS_APPLETS) md5sum sha1sum sha224sum sha256sum sha384sum sha512sum '['; do \
-			rm -f "$(ROOTFS)/bin/$$cmd"; \
+			$(FAKEROOT) rm -f "$(ROOTFS)/bin/$$cmd"; \
 			ln -sf coreutils "$(ROOTFS)/bin/$$cmd"; \
 		done; \
 		printf "$(G)[+] Initialized coreutils.$(N)\n"; \
@@ -114,7 +114,7 @@ toolchain:
 		printf "$(C)[?] Initializing toolchain..$(N)\n"; \
 		wget https://toolchains.bootlin.com/downloads/releases/toolchains/aarch64/tarballs/aarch64--musl--stable-2026.08-1.tar.xz -O aarch64-musl.tar.xz && \
 		tar -xf aarch64-musl.tar.xz && \
-		rm aarch64-musl.tar.xz;
+		$(FAKEROOT) rm aarch64-musl.tar.xz;
 	fi
 
 submodules:
@@ -123,21 +123,21 @@ submodules:
 	    [ ! -f "thirdparty/curl/CMakeLists.txt" ] || \
 	    [ ! -f "thirdparty/mbedtls/CMakeLists.txt" ]; then \
 		echo "Downloading submodules.."; \
-		sudo -u $${SUDO_USER:-$$(whoami)} git submodule update --init --recursive --depth 1 || ( \
-			rm -rf .git/modules/* thirdparty/* && \
-			sudo -u $${SUDO_USER:-$$(whoami)} git checkout -- thirdparty && \
+		$(FAKEROOT) -u $${SUDO_USER:-$$(whoami)} git submodule update --init --recursive --depth 1 || ( \
+			$(FAKEROOT) rm -rf .git/modules/* thirdparty/* && \
+			$(FAKEROOT)-u $${SUDO_USER:-$$(whoami)} git checkout -- thirdparty && \
 			git config -f .gitmodules --get-regexp '^submodule\..*\.path$$' | while read key path; do \
 				name=$$(echo "$$key" | sed 's/^submodule\.\(.*\)\.path$$/\1/'); \
 				url=$$(git config -f .gitmodules "submodule.$$name.url"); \
 				echo "Cloning $$name -> $$path..."; \
-				rm -rf "$$path" && \
-				sudo -u $${SUDO_USER:-$$(whoami)} git clone --depth 1 --recursive "$$url" "$$path"; \
+				$(FAKEROOT) rm -rf "$$path" && \
+				$(FAKEROOT)-u $${SUDO_USER:-$$(whoami)} git clone --depth 1 --recursive "$$url" "$$path"; \
 			done \
 		); \
 	fi
 	@USER_HOME=$$(getent passwd $${SUDO_USER:-$$(whoami)} | cut -d: -f6); \
-	sudo -u $${SUDO_USER:-$$(whoami)} "$$USER_HOME/.cargo/bin/rustup" target add aarch64-unknown-linux-musl
-	@sudo -u $${SUDO_USER:-$$(whoami)} rustup target add aarch64-unknown-linux-musl
+	$(FAKEROOT)-u $${SUDO_USER:-$$(whoami)} "$$USER_HOME/.cargo/bin/rustup" target add aarch64-unknown-linux-musl
+	$(FAKEROOT)-u $${SUDO_USER:-$$(whoami)} rustup target add aarch64-unknown-linux-musl
 
 banner:
 	printf "$(R)PatiOS ENV Builder by mehmetdemir-tr$(N)\n"
@@ -148,7 +148,7 @@ root-check:
 		exit 1; \
 	fi
 
-tools: root-check
+tools:
 	@if [ ! -x "$(UNZIP)" ]; then \
 		printf "$(Y)[!] unzip bulunamadı, kuruluyor...$(N)\n"; \
 		apt-get install -y unzip || { printf "$(R)[-] unzip kurulamadı.$(N)\n" >&2; exit 1; }; \
@@ -172,9 +172,9 @@ tools: root-check
 $(DISK):
 	@$(MAKE) --no-print-directory disk
 
-disk: root-check tools
+disk: tools
 	printf "$(G)[*] $(DISK) oluşturuluyor ($(DISK_MB) MiB)...$(N)\n"
-	rm -f "$(DISK)"
+	$(FAKEROOT) rm -f "$(DISK)"
 	dd if=/dev/zero of="$(DISK)" bs=1M count=$(DISK_MB) status=none
 	sfdisk "$(DISK)" <<- 'EOF'
 		label: gpt
@@ -189,7 +189,7 @@ disk: root-check tools
 		start=496M, size=32M, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4
 	EOF
 	img=""; i1=""; i2=""
-	trap 'rm -f "$$img" "$$i1" "$$i2" 2>/dev/null || true' EXIT
+	trap '$(FAKEROOT) rm -f "$$img" "$$i1" "$$i2" 2>/dev/null || true' EXIT
 	for part in $(PARTITIONS); do
 		off="$${part%%:*}"; rest="$${part#*:}"
 		mb="$${rest%%:*}"; rest="$${rest#*:}"
@@ -205,18 +205,18 @@ disk: root-check tools
 			printf '000000000000000\n' > "$$i2"
 			debugfs -w -R "write $$i1 imei.txt"  "$$img" >/dev/null 2>&1
 			debugfs -w -R "write $$i2 imei2.txt" "$$img" >/dev/null 2>&1
-			rm -f "$$i1" "$$i2"
+			$(FAKEROOT) rm -f "$$i1" "$$i2"
 		fi
 		dd if="$$img" of="$(DISK)" bs=1M seek="$$seek" count="$$mb" conv=notrunc status=none
-		rm -f "$$img"
+		$(FAKEROOT) rm -f "$$img"
 		printf "$(G)[+]  %-12s seek=%-4s %3sMiB$(N)\n" "$$name" "$$seek" "$$mb"
 	done
 	printf "$(G)[+] Disk hazır: $(DISK)$(N)\n"
 
 
 install-coreutils: coreutils
-	cp coreutils/target/aarch64-unknown-linux-musl/release/coreutils rootfs/bin/coreutils
-	for cmd in ls cp mv rm mkdir cat echo pwd chmod chown; do \
+	$(FAKEROOT) cp coreutils/target/aarch64-unknown-linux-musl/release/coreutils rootfs/bin/coreutils
+	for cmd in ls $(FAKEROOT) cp mv $(FAKEROOT) rm mkdir cat echo pwd chmod chown; do \
 		ln -sf coreutils rootfs/bin/$$cmd; \
 	done
 
@@ -244,16 +244,16 @@ $(BINS): $(CMDDIR)/%: $(CMDDIR)/%.c
 	if $(CROSS) $(CFLAGS) $$inc -o "$$out" "$$src" $$extra $$libs; then
 		printf "$(G)[+] Derlendi: %s -> %s$(N)\n" "$$src" "$$out"
 	else
-		rm -f "$$out"
+		$(FAKEROOT) rm -f "$$out"
 		printf "$(R)[-] Hata: %s$(N)\n" "$$src"
 	fi
 
-fish-build: root-check
+fish-build:
 	if [ -f "$(CMDDIR)/shell" ]; then \
 		printf "$(G)[+] fish zaten derlenmiş, atlanıyor.$(N)\n"; \
 	else \
 		printf "$(G)[*] Compiling fish-shell..$(N)\n"; \
-		rm -rf thirdparty/fish-shell/build-arm64; \
+		$(FAKEROOT) rm -rf thirdparty/fish-shell/build-arm64; \
 		sed -i 's/cmake_policy(SET CMP0037 OLD)/# cmake_policy(SET CMP0037 OLD)/' thirdparty/fish-shell/cmake/Tests.cmake 2>/dev/null || true; \
 		sed -i 's/add_custom_target(test DEPENDS fish_run_tests)/# add_custom_target(test DEPENDS fish_run_tests)/' thirdparty/fish-shell/cmake/Tests.cmake 2>/dev/null || true; \
 		$(CARGO_ENV) \
@@ -289,30 +289,30 @@ fish-build: root-check
 
 fish: fish-build
 	printf "$(G)[*] Copying shell..$(N)\n"
-	cp -f thirdparty/fish-shell/build-arm64/fish "$(CMDDIR)/shell" 2>/dev/null || true
-	chmod 755 "$(CMDDIR)/shell" 2>/dev/null || true
+	$(FAKEROOT) cp -f thirdparty/fish-shell/build-arm64/fish "$(CMDDIR)/shell" 2>/dev/null || true
+	$(FAKEROOT) chmod 755 "$(CMDDIR)/shell" 2>/dev/null || true
 	$(STRIP) "$(CMDDIR)/shell" 2>/dev/null || true
-	mkdir -p $(ROOTFS)/usr/share/fish
-	cp -rf thirdparty/fish-shell/share/* $(ROOTFS)/usr/share/fish/ 2>/dev/null || true
-	mkdir -p $(ROOTFS)/lib
-	cp -f $(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot/lib/ld-musl-aarch64.so.1 $(ROOTFS)/lib/ 2>/dev/null || true
-	cp -f $(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot/lib/libc.musl-aarch64.so.1 $(ROOTFS)/lib/ 2>/dev/null || true
-	cp -f $(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot/usr/lib/libstdc++.so.6 $(ROOTFS)/lib/ 2>/dev/null || true
-	cp -f $(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot/lib/libgcc_s.so.1 $(ROOTFS)/lib/ 2>/dev/null || true
-	cp -f $(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot/usr/lib/libncurses.so.6 $(ROOTFS)/lib/ 2>/dev/null || true
-	cp -f $(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot/usr/lib/libtinfo.so.6 $(ROOTFS)/lib/ 2>/dev/null || true
+	$(FAKEROOT) mkdir  -p $(ROOTFS)/usr/share/fish
+	$(FAKEROOT) cp -rf thirdparty/fish-shell/share/* $(ROOTFS)/usr/share/fish/ 2>/dev/null || true
+	$(FAKEROOT) mkdir  -p $(ROOTFS)/lib
+	$(FAKEROOT) cp -f $(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot/lib/ld-musl-aarch64.so.1 $(ROOTFS)/lib/ 2>/dev/null || true
+	$(FAKEROOT) cp -f $(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot/lib/libc.musl-aarch64.so.1 $(ROOTFS)/lib/ 2>/dev/null || true
+	$(FAKEROOT) cp -f $(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot/usr/lib/libstdc++.so.6 $(ROOTFS)/lib/ 2>/dev/null || true
+	$(FAKEROOT) cp -f $(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot/lib/libgcc_s.so.1 $(ROOTFS)/lib/ 2>/dev/null || true
+	$(FAKEROOT) cp -f $(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot/usr/lib/libncurses.so.6 $(ROOTFS)/lib/ 2>/dev/null || true
+	$(FAKEROOT) cp -f $(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot/usr/lib/libtinfo.so.6 $(ROOTFS)/lib/ 2>/dev/null || true
 	if [ -d $(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot/usr/share/terminfo ]; then \
-		mkdir -p $(ROOTFS)/usr/share/terminfo; \
-		cp -rf $(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot/usr/share/terminfo/. $(ROOTFS)/usr/share/terminfo/; \
+		$(FAKEROOT) mkdir  -p $(ROOTFS)/usr/share/terminfo; \
+		$(FAKEROOT) cp -rf $(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot/usr/share/terminfo/. $(ROOTFS)/usr/share/terminfo/; \
 	fi
 	printf "$(G)[+] Shell hazır: $(CMDDIR)/shell$(N)\n"
 
-mbedtls: root-check
+mbedtls:
 	@if [ -d "$(CURDIR)/thirdparty/mbedtls/install" ]; then \
 		printf "$(G)[+] MbedTLS zaten kurulu, atlanıyor.$(N)\n"; \
 	else \
 		printf "$(G)[*] MbedTLS derleniyor...$(N)\n"; \
-		rm -rf thirdparty/mbedtls/build-arm64 thirdparty/mbedtls/install; \
+		$(FAKEROOT) rm -rf thirdparty/mbedtls/build-arm64 thirdparty/mbedtls/install; \
 		cmake -S thirdparty/mbedtls -B thirdparty/mbedtls/build-arm64 \
 			-DCMAKE_SYSTEM_NAME=Linux \
 			-DCMAKE_SYSTEM_PROCESSOR=aarch64 \
@@ -335,12 +335,12 @@ mbedtls: root-check
 		printf "$(G)[+] MbedTLS hazır.$(N)\n"; \
 	fi
 
-curl: root-check mbedtls
+curl: mbedtls
 	@if [ -f "$(ROOTFS)/bin/curl" ]; then \
 		printf "$(G)[+] cURL zaten kurulu, atlanıyor.$(N)\n"; \
 	else \
 		printf "$(G)[*] cURL derleniyor...$(N)\n"; \
-		rm -rf thirdparty/curl/build-arm64; \
+		$(FAKEROOT) rm -rf thirdparty/curl/build-arm64; \
 		PKG_CONFIG_PATH="$(CURDIR)/thirdparty/mbedtls/install/lib/pkgconfig" \
 		PKG_CONFIG_LIBDIR="$(CURDIR)/thirdparty/mbedtls/install/lib/pkgconfig" \
 		PKG_CONFIG_SYSROOT_DIR="" \
@@ -366,8 +366,8 @@ curl: root-check mbedtls
 			-DCURL_CA_PATH=/etc/ssl/certs \
 			-DCMAKE_PREFIX_PATH=$(CURDIR)/thirdparty/mbedtls/install; \
 		cmake --build thirdparty/curl/build-arm64 --parallel $$(nproc); \
-		mkdir -p $(ROOTFS)/bin; \
-		cp -f thirdparty/curl/build-arm64/src/curl $(ROOTFS)/bin/curl; \
+		$(FAKEROOT) mkdir  -p $(ROOTFS)/bin; \
+		$(FAKEROOT) cp -f thirdparty/curl/build-arm64/src/curl $(ROOTFS)/bin/curl; \
 		$(STRIP) $(ROOTFS)/bin/curl 2>/dev/null || true; \
 		printf "$(G)[+] Initialized curl.$(N)\n"; \
 	fi
@@ -381,42 +381,42 @@ odin-ai:
 	printf "$(G)[+] Odin AI Derlendi: $(ODIN_AI_BIN)$(N)\n"
 
 
-nodes: root-check
+nodes:
 	printf "$(G)[*] Device nodes oluşturuluyor...$(N)\n"
-	rm -f $(ROOTFS)/dev/vda $(ROOTFS)/dev/vda? \
+	$(FAKEROOT) rm -f $(ROOTFS)/dev/vda $(ROOTFS)/dev/vda? \
 	      $(ROOTFS)/dev/fb0 $(ROOTFS)/dev/rtc0 $(ROOTFS)/dev/urandom \
 	      $(ROOTFS)/dev/ttyAMA0 $(ROOTFS)/dev/console $(ROOTFS)/dev/null
-	mkdir -p $(ROOTFS)/dev/imeidata
-	mknod $(ROOTFS)/dev/vda b 254 0
-	for i in $$(seq 1 9); do mknod $(ROOTFS)/dev/vda$$i b 254 "$$i"; done
-	mknod $(ROOTFS)/dev/fb0 c 29 0
-	chmod 666 $(ROOTFS)/dev/fb0
-	mknod $(ROOTFS)/dev/rtc0 c 253 0
-	mknod $(ROOTFS)/dev/urandom c 1 9
-	mknod $(ROOTFS)/dev/ttyAMA0 c 204 64
-	mknod $(ROOTFS)/dev/console c 5 1
-	mknod $(ROOTFS)/dev/null c 1 3
+	$(FAKEROOT) mkdir  -p $(ROOTFS)/dev/imeidata
+	$(FAKEROOT) mknod $(ROOTFS)/dev/vda b 254 0
+	for i in $$(seq 1 9); do $(FAKEROOT) mknod $(ROOTFS)/dev/vda$$i b 254 "$$i"; done
+	$(FAKEROOT) mknod $(ROOTFS)/dev/fb0 c 29 0
+	$(FAKEROOT) chmod 666 $(ROOTFS)/dev/fb0
+	$(FAKEROOT) mknod $(ROOTFS)/dev/rtc0 c 253 0
+	$(FAKEROOT) mknod $(ROOTFS)/dev/urandom c 1 9
+	$(FAKEROOT) mknod $(ROOTFS)/dev/ttyAMA0 c 204 64
+	$(FAKEROOT) mknod $(ROOTFS)/dev/console c 5 1
+	$(FAKEROOT) mknod $(ROOTFS)/dev/null c 1 3
 	printf "$(G)[+] Device nodes hazır.$(N)\n"
 
-move: root-check
+move:
 	printf "$(G)[*] Moving to $(ROOTFS).. $(N)\n"
-	mkdir -p $(ROOTFS)/lib/paticommands $(ROOTFS)/bin $(ROOTFS)/sbin $(ROOTFS)/etc/mauvyd $(ROOTFS)/tmp $(ROOTFS)/etc $(ROOTFS)/root $(ROOTFS)/etc/fish $(ROOTFS)/proc $(ROOTFS)/sys
-	chmod 1777 $(ROOTFS)/tmp
+	$(FAKEROOT) mkdir  -p $(ROOTFS)/lib/paticommands $(ROOTFS)/bin $(ROOTFS)/sbin $(ROOTFS)/etc/mauvyd $(ROOTFS)/tmp $(ROOTFS)/etc $(ROOTFS)/root $(ROOTFS)/etc/fish $(ROOTFS)/proc $(ROOTFS)/sys
+	$(FAKEROOT) chmod 1777 $(ROOTFS)/tmp
 	if [ -f "$(CMDDIR)/mauvyd" ]; then
-		cp -f "$(CMDDIR)/mauvyd" "$(ROOTFS)/sbin/init"
-		rm -f "$(CMDDIR)/mauvyd"
+		$(FAKEROOT) cp -f "$(CMDDIR)/mauvyd" "$(ROOTFS)/sbin/init"
+		$(FAKEROOT) rm -f "$(CMDDIR)/mauvyd"
 	fi
 	if [ -f "$(CMDDIR)/shell" ]; then
-		cp -f "$(CMDDIR)/shell" "$(ROOTFS)/bin/"
-		cp -f "$(CMDDIR)/shell" "$(ROOTFS)/lib/paticommands/"
-		rm -f "$(CMDDIR)/shell"
+		$(FAKEROOT) cp -f "$(CMDDIR)/shell" "$(ROOTFS)/bin/"
+		$(FAKEROOT) cp -f "$(CMDDIR)/shell" "$(ROOTFS)/lib/paticommands/"
+		$(FAKEROOT) rm -f "$(CMDDIR)/shell"
 	fi
 	if [ -f "$(ROOTFS)/bin/shell" ]; then
 		ln -sf shell "$(ROOTFS)/bin/sh"
 	fi
 	if [ -f "$(ODIN_AI_BIN)" ]; then \
-		cp -f "$(ODIN_AI_BIN)" "$(ROOTFS)/bin/"; \
-		chmod +x "$(ROOTFS)/bin/$(ODIN_AI_BIN)"; \
+		$(FAKEROOT) cp -f "$(ODIN_AI_BIN)" "$(ROOTFS)/bin/"; \
+		$(FAKEROOT) chmod +x "$(ROOTFS)/bin/$(ODIN_AI_BIN)"; \
 		printf "$(G)[+] Taşındı: $(ODIN_AI_BIN) -> $(ROOTFS)/bin/$(ODIN_AI_BIN)$(N)\n"; \
 	fi
 	for f in $(CMDDIR)/*; do
@@ -425,14 +425,14 @@ move: root-check
 			*.turkc) continue ;;
 		esac
 		if [ -f "$$f" ]; then
-			cp -f "$$f" "$(ROOTFS)/lib/paticommands/"
+			$(FAKEROOT) cp -f "$$f" "$(ROOTFS)/lib/paticommands/"
 			printf "$(G)[+] Taşındı: %s$(N)\n" "$$f"
-			if [ "$(PURGE_CMDS)" = "1" ]; then rm -f "$$f"; fi
+			if [ "$(PURGE_CMDS)" = "1" ]; then $(FAKEROOT) rm -f "$$f"; fi
 		fi
 	done
-	rm -f $(ROOTFS)/lib/paticommands/init $(ROOTFS)/lib/paticommands/mauvyd
+	$(FAKEROOT) rm -f $(ROOTFS)/lib/paticommands/init $(ROOTFS)/lib/paticommands/mauvyd
 	if [ -d "$(ROOTFS)/dev/pcgconfigs" ]; then
-		cp -f $(ROOTFS)/dev/pcgconfigs/*.pcg $(ROOTFS)/etc/mauvyd/ 2>/dev/null || true
+		$(FAKEROOT) cp -f $(ROOTFS)/dev/pcgconfigs/*.pcg $(ROOTFS)/etc/mauvyd/ 2>/dev/null || true
 	fi
 	printf 'export TERM=xterm-256color\nexport HOME=/root\n' > $(ROOTFS)/etc/profile
 	printf 'root:x:0:0:root:/root:/bin/shell\n' > $(ROOTFS)/etc/passwd
@@ -440,19 +440,19 @@ move: root-check
 	printf 'NAME="PatiOS"\nVERSION="3.0 (Watermelon)"\nID=patios\nID_LIKE=linux\nVERSION_ID="3.0"\nPRETTY_NAME="PatiOS 3.0 (Watermelon)"\nVARIANT="IoT"\nVARIANT_ID=iot\nHOME_URL="https://github.com/mehmetdemir-tr/PatiOS"\nSUPPORT_URL="https://github.com/mehmetdemir-tr/PatiOS/issues"\nBUG_REPORT_URL="https://github.com/mehmetdemir-tr/PatiOS/issues"\nCPE_NAME="cpe:/o:patios:patios:3.0"\nLOGO=patios\n' > $(ROOTFS)/etc/os-release
 	printf 'PatiOS 3.0 (Watermelon)\n' > $(ROOTFS)/etc/issue
 	printf '127.0.0.1\tlocalhost pati\n::1\tlocalhost\n' > $(ROOTFS)/etc/hosts
-	mkdir -p $(ROOTFS)/etc/ssl/certs
-	cp -f /etc/ssl/certs/ca-certificates.crt $(ROOTFS)/etc/ssl/certs/ca-certificates.crt 2>/dev/null || wget -q -O $(ROOTFS)/etc/ssl/certs/ca-certificates.crt https://curl.se/ca/cacert.pem
+	$(FAKEROOT) mkdir  -p $(ROOTFS)/etc/ssl/certs
+	$(FAKEROOT) cp -f /etc/ssl/certs/ca-certificates.crt $(ROOTFS)/etc/ssl/certs/ca-certificates.crt 2>/dev/null || wget -q -O $(ROOTFS)/etc/ssl/certs/ca-certificates.crt https://curl.se/ca/cacert.pem
 	printf 'BUILD_ID="$(shell date +%Y%m%d)"\n' >> $(ROOTFS)/etc/os-release
-	cp -f pati-config/config.fish $(ROOTFS)/etc/fish/config.fish
-	chmod -R +x $(ROOTFS)/pcg-startup $(ROOTFS)/bin $(ROOTFS)/lib/paticommands $(ROOTFS)/sbin
+	$(FAKEROOT) cp -f pati-config/config.fish $(ROOTFS)/etc/fish/config.fish
+	$(FAKEROOT) chmod -R +x $(ROOTFS)/pcg-startup $(ROOTFS)/bin $(ROOTFS)/lib/paticommands $(ROOTFS)/sbin
 
-system: root-check tools $(DISK)
+system: tools $(DISK)
 	printf "$(G)[*] System partition oluşturuluyor...$(N)\n"
 	tmpdir="$$(mktemp -d /tmp/pati-system-dir-XXXXXX)"
 	img="$$(mktemp /tmp/pati-system-XXXXXX)"
-	trap 'rm -rf "$$tmpdir" "$$img"' EXIT
-	cp -a $(ROOTFS)/. "$$tmpdir/"
-	rm -rf "$$tmpdir/init" "$$tmpdir/proc" "$$tmpdir/sys"
+	trap '$(FAKEROOT) rm -rf "$$tmpdir" "$$img"' EXIT
+	$(FAKEROOT) cp -a $(ROOTFS)/. "$$tmpdir/"
+	$(FAKEROOT) rm -rf "$$tmpdir/init" "$$tmpdir/proc" "$$tmpdir/sys"
 	dd if=/dev/zero of="$$img" bs=1M count=$(SYSTEM_MB) status=none
 	mkfs.ext4 -F -b 1024 -d "$$tmpdir" "$$img" $$(($(SYSTEM_MB) * 1024))
 	e2fsck -pfD "$$img" || printf "$(Y)[!] e2fsck hata düzeltti, devam ediliyor.$(N)\n"
@@ -464,69 +464,70 @@ $(ROOTFS)/init: $(CMDDIR)/bakkal_amca.c
 	$(CROSS) -static "$<" -o "$@"
 	printf "$(G)[+] Bakkal Amca hazır -> %s$(N)\n" "$@"
 
-init: root-check $(ROOTFS)/init
+init: $(ROOTFS)/init
 
-recovery: root-check tools $(DISK)
+recovery: tools $(DISK)
 	printf "$(G)[*] Recovery partition oluşturuluyor...$(N)\n"
 	tmpdir="$$(mktemp -d /tmp/pati-recovery-dir-XXXXXX)"
 	initbin="$$(mktemp /tmp/pati-recovery-init-XXXXXX)"
 	img="$$(mktemp /tmp/pati-recovery-XXXXXX)"
 	trap 'rm -rf "$$tmpdir" "$$initbin" "$$img"' EXIT
 	$(CROSS) -static $(CMDDIR)/recovery.c -o "$$initbin"
-	mkdir -p "$$tmpdir/sbin" "$$tmpdir/bin" "$$tmpdir/dev"
-	cp -f "$$initbin" "$$tmpdir/sbin/init"
-	cp -f $(ROOTFS)/bin/shell "$$tmpdir/bin/shell"
+	$(FAKEROOT) mkdir  -p "$$tmpdir/sbin" "$$tmpdir/bin" "$$tmpdir/dev"
+	$(FAKEROOT) cp -f "$$initbin" "$$tmpdir/sbin/init"
+	$(FAKEROOT) cp -f $(ROOTFS)/bin/shell "$$tmpdir/bin/shell"
 	for t in mkfs tar; do
 		if [ -f "$(ROOTFS)/lib/paticommands/$$t" ]; then
-			cp -f "$(ROOTFS)/lib/paticommands/$$t" "$$tmpdir/bin/$$t"
+			$(FAKEROOT) cp -f "$(ROOTFS)/lib/paticommands/$$t" "$$tmpdir/bin/$$t"
 		fi
 	done
-	chmod +x "$$tmpdir/sbin/init" "$$tmpdir/bin/shell"
-	chmod +x "$$tmpdir/bin/"*
-	mknod "$$tmpdir/dev/console" c 5 1
-	mknod "$$tmpdir/dev/null"    c 1 3
-	mknod "$$tmpdir/dev/ttyAMA0" c 204 64
-	mknod "$$tmpdir/dev/tty"     c 5 0
+	$(FAKEROOT) chmod +x "$$tmpdir/sbin/init" "$$tmpdir/bin/shell"
+	$(FAKEROOT) chmod +x "$$tmpdir/bin/"*
+	$(FAKEROOT) mknod "$$tmpdir/dev/console" c 5 1
+	$(FAKEROOT) mknod "$$tmpdir/dev/null"    c 1 3
+	$(FAKEROOT) mknod "$$tmpdir/dev/ttyAMA0" c 204 64
+	$(FAKEROOT) mknod "$$tmpdir/dev/tty"     c 5 0
 	dd if=/dev/zero of="$$img" bs=1M count=$(RECOVERY_MB) status=none
 	genext2fs -b 32768 -d "$$tmpdir" "$$img"
 	dd if="$$img" of="$(DISK)" bs=1M seek=$(RECOVERY_SEEK) count=$(RECOVERY_MB) conv=notrunc status=none
 	printf "$(G)[+] Recovery partition diske yazıldı.$(N)\n"
 
-initramfs: root-check $(ROOTFS)/init
+initramfs: $(ROOTFS)/init
 	printf "$(G)[*] initramfs oluşturuluyor...$(N)\n"
-	rm -rf $(BUILDDIR)/initramfs-root
-	mkdir -p $(BUILDDIR)/initramfs-root
-	cp -f $(ROOTFS)/init $(BUILDDIR)/initramfs-root/init
-	chmod +x $(BUILDDIR)/initramfs-root/init
-	cd $(BUILDDIR)/initramfs-root && find . | cpio -o -H newc | gzip > ../../$(INITRAMFS)
+	$(FAKEROOT) rm -rf $(BUILDDIR)/initramfs-root
+	$(FAKEROOT) mkdir -p $(BUILDDIR)/initramfs-root
+	$(FAKEROOT) cp -f $(ROOTFS)/init $(BUILDDIR)/initramfs-root/init
+	$(FAKEROOT) chmod +x $(BUILDDIR)/initramfs-root/init
+	cd $(BUILDDIR)/initramfs-root && $(FAKEROOT) sh -c "find . | cpio -o -H newc | gzip > ../../$(INITRAMFS)"
 	printf "$(G)[+] %s hazır.$(N)\n" "$(INITRAMFS)"
 
-rootfs.squashfs: root-check move $(ROOTFS)/init
+
+rootfs.squashfs: move $(ROOTFS)/init
 	printf "$(G)[*] SquashFS kök dosya sistemi oluşturuluyor...$(N)\n"
-	mkdir -p $(ROOTFS)/oldroot
+	$(FAKEROOT) mkdir -p $(ROOTFS)/oldroot
 	mksquashfs $(ROOTFS) $(SQUASHFS_IMG) -comp gzip -b 1M -all-root -noappend -no-duplicates
 	printf "$(G)[+] %s hazır.$(N)\n" "$(SQUASHFS_IMG)"
 
 
-clean: root-check
+clean:
 	printf "$(G)[*] Ara çıktılar temizleniyor...$(N)\n"
-	rm -rf $(BUILDDIR)
-	rm -f $(CMDDIR)/shell
-	rm -f $(BINS)
+	$(FAKEROOT) rm  -rf $(BUILDDIR)
+	$(FAKEROOT) rm -f $(CMDDIR)/shell
+	$(FAKEROOT) rm -f $(BINS)
 
 distclean: clean
 	printf "$(G)[*] Üretilen tüm çıktılar siliniyor...$(N)\n"
-	rm -f "$(DISK)" "$(INITRAMFS)"
+	$(FAKEROOT) rm -f "$(DISK)" "$(INITRAMFS)"
 
-teardown: root-check
+teardown:
 	printf "$(G)[*] Tüm derleme çıktıları ve kurulumlar sıfırlanıyor...$(N)\n"
-	rm -rf thirdparty/coreutils/build-arm64 thirdparty/coreutils/target
-	rm -rf thirdparty/fish-shell/build-arm64
-	rm -rf thirdparty/mbedtls/build-arm64 thirdparty/mbedtls/install
-	rm -rf thirdparty/curl/build-arm64
-	rm -f $(ROOTFS)/bin/coreutils $(ROOTFS)/bin/curl $(ROOTFS)/bin/fish $(ROOTFS)/bin/g++
-	rm -f $(CMDDIR)/shell $(CMDDIR)/coreutils
-	rm -f $(ROOTFS)/bin/odin-ai
+	$(FAKEROOT) rm -rf thirdparty/coreutils/build-arm64 thirdparty/coreutils/target
+	$(FAKEROOT) rm -rf thirdparty/fish-shell/build-arm64
+	$(FAKEROOT) rm -rf thirdparty/mbedtls/build-arm64 thirdparty/mbedtls/install
+	$(FAKEROOT) rm -rf thirdparty/curl/build-arm64
+	$(FAKEROOT) rm -f $(ROOTFS)/bin/coreutils $(ROOTFS)/bin/curl $(ROOTFS)/bin/fish $(ROOTFS)/bin/g++
+	$(FAKEROOT) rm -f $(CMDDIR)/shell $(CMDDIR)/coreutils
+	$(FAKEROOT) rm -f $(ROOTFS)/bin/odin-ai
 	printf "$(G)[+] Tüm derleme çıktıları silindi. Sıfırdan derlemek için: sudo make$(N)\n"
 
 help:
@@ -554,24 +555,24 @@ help:
 	printf "  $(G)%-12s$(N) = %s\n" "CROSS" "$(CROSS)"
 	printf "\n$(Y)f.e:  sudo make   |   sudo make disk   |   sudo make PURGE_CMDS=0 all$(N)\n"
 
-teardown: root-check
+teardown:
 	printf "$(G)[*] Tüm derleme çıktıları ve kurulumlar sıfırlanıyor...$(N)\n"
-	rm -rf thirdparty/coreutils/build-arm64 thirdparty/coreutils/target
-	rm -rf thirdparty/fish-shell/build-arm64
-	rm -rf thirdparty/mbedtls/build-arm64 thirdparty/mbedtls/install
-	rm -rf thirdparty/curl/build-arm64
-	rm -f $(ROOTFS)/bin/coreutils $(ROOTFS)/bin/curl $(ROOTFS)/bin/fish $(ROOTFS)/bin/g++
-	rm -f $(CMDDIR)/shell $(CMDDIR)/coreutils
+	$(FAKEROOT) rm -rf thirdparty/coreutils/build-arm64 thirdparty/coreutils/target
+	$(FAKEROOT) rm -rf thirdparty/fish-shell/build-arm64
+	$(FAKEROOT) rm -rf thirdparty/mbedtls/build-arm64 thirdparty/mbedtls/install
+	$(FAKEROOT) rm -rf thirdparty/curl/build-arm64
+	$(FAKEROOT) rm -f $(ROOTFS)/bin/coreutils $(ROOTFS)/bin/curl $(ROOTFS)/bin/fish $(ROOTFS)/bin/g++
+	$(FAKEROOT) rm -f $(CMDDIR)/shell $(CMDDIR)/coreutils
 	printf "$(G)[+] Tüm derleme çıktıları silindi. Sıfırdan derlemek için: sudo make$(N)\n"
 
 
-teardown: root-check
+teardown:
 	printf "$(G)[*] Tüm derleme çıktıları ve kurulumlar sıfırlanıyor...$(N)\n"
-	rm -rf thirdparty/coreutils/build-arm64 thirdparty/coreutils/target
-	rm -rf thirdparty/fish-shell/build-arm64
-	rm -rf thirdparty/mbedtls/build-arm64 thirdparty/mbedtls/install
-	rm -rf thirdparty/curl/build-arm64
-	rm -f $(ROOTFS)/bin/coreutils $(ROOTFS)/bin/curl $(ROOTFS)/bin/fish $(ROOTFS)/bin/g++
-	rm -f $(CMDDIR)/shell $(CMDDIR)/coreutils
+	$(FAKEROOT) rm -rf thirdparty/coreutils/build-arm64 thirdparty/coreutils/target
+	$(FAKEROOT) rm -rf thirdparty/fish-shell/build-arm64
+	$(FAKEROOT) rm -rf thirdparty/mbedtls/build-arm64 thirdparty/mbedtls/install
+	$(FAKEROOT) rm -rf thirdparty/curl/build-arm64
+	$(FAKEROOT) rm -f $(ROOTFS)/bin/coreutils $(ROOTFS)/bin/curl $(ROOTFS)/bin/fish $(ROOTFS)/bin/g++
+	$(FAKEROOT) rm -f $(CMDDIR)/shell $(CMDDIR)/coreutils
 	printf "$(G)[+] Tüm derleme çıktıları silindi. Sıfırdan derlemek için: sudo make$(N)\n"
 
