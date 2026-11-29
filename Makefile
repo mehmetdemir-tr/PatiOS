@@ -78,10 +78,11 @@ install_turkishc:
 	@if [ -d "$(TURKISHC_DIR)" ]; then \
 		printf "$(G)[+] TurkishC is already initialized in ./$(TURKISHC_DIR)$(N)\n"; \
 	else \
+		printf "$(Y)[!] Downloading TurkishC..$(N)\n"
 		git clone https://github.com/mehmetdemir-tr/TurkishC-ARM64-Cross
 		cd TurkishC-ARM64-Cross
-		gcc -x c turkishc.turkc -o aarch64-turkishc-musl
 		cp turkishc.h /tmp/turkishc.h
+		gcc -x c turkishc.turkc -o aarch64-turkishc-musl
 		$(FAKEROOT) cp aarch64-turkishc-musl /usr/bin/
 	fi
 
