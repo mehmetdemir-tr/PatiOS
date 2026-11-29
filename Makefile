@@ -42,6 +42,7 @@ ODIN_TURKISH := aarch64-turkishc-musl
 ODIN_INC := -I $(CURDIR)/thirdparty/curl/include -I $(CURDIR)/thirdparty/mbedtls/install/include
 ODIN_LIB := -L $(CURDIR)/thirdparty/mbedtls/install/lib -lcurl -lmbedcrypto -lmbedtls -lmbedx509
 
+
 SRCS := $(sort $(wildcard $(CMDDIR)/*.c))
 CMDS := $(filter-out $(addprefix $(CMDDIR)/,$(SKIP_C)),$(SRCS))
 BINS := $(CMDS:.c=)
@@ -68,26 +69,28 @@ REQUIRED_TOOLS := sfdisk dd mkfs.ext4 debugfs cpio gzip find file tune2fs e2fsck
 USER_HOME := $(shell getent passwd $${SUDO_USER:-$$USER} | cut -d: -f6)
 
 
-.PHONY: all submodules banner compile fish fish-build mbedtls coreutils curl nodes move system init initramfs recovery rootfs.squashfs toolchain
+.PHONY: all submodules banner compile fish fish-build mbedtls coreutils curl nodes move system init initramfs recovery rootfs.squashfs toolchain teardown
 
 COREUTILS_APPLETS = arch base32 base64 basename basenc cat chgrp chmod chown chroot cksum comm cp csplit cut date dd df dir dircolors dirname du echo env expand expr factor false fmt fold groups head hostid hostname id install join kill link ln logname ls mkdir mkfifo mknod mktemp more mv nice nl nohup nproc numfmt od paste pathchk pr printenv printf ptx pwd readlink realpath rm rmdir seq shred shuf sleep sort split stat sum sync tac tail tee test timeout touch tr true truncate tsort tty uname unexpand uniq unlink vdir wc whoami yes
 
 coreutils: root-check
-	$(CARGO_ENV) \
-	CFLAGS_aarch64_unknown_linux_musl="-std=gnu17 -Wno-incompatible-pointer-types" \
-	CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=$(CROSS) \
-	RUSTFLAGS="-C target-feature=+crt-static" \
-	cargo build --manifest-path thirdparty/coreutils/Cargo.toml --release --target aarch64-unknown-linux-musl --no-default-features --features "$(COREUTILS_APPLETS)"
-	mkdir -p $(ROOTFS)/bin
-	cp -f thirdparty/coreutils/target/aarch64-unknown-linux-musl/release/coreutils $(ROOTFS)/bin/coreutils
-	chmod +x $(ROOTFS)/bin/coreutils
-	for cmd in $(COREUTILS_APPLETS) md5sum sha1sum sha224sum sha256sum sha384sum sha512sum '['; do \
-		rm -f "$(ROOTFS)/bin/$$cmd"; \
-		ln -sf coreutils "$(ROOTFS)/bin/$$cmd"; \
-	done
-	@printf "$(G)[+] Initialized coreutils.$(N)\n"
-
-
+	@if [ -f "$(ROOTFS)/bin/coreutils" ]; then \
+		printf "$(G)[+] Coreutils zaten kurulu, atlanıyor.$(N)\n"; \
+	else \
+		$(CARGO_ENV) \
+		CFLAGS_aarch64_unknown_linux_musl="-std=gnu17 -Wno-incompatible-pointer-types" \
+		CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=$(CROSS) \
+		RUSTFLAGS="-C target-feature=+crt-static" \
+		cargo build --manifest-path thirdparty/coreutils/Cargo.toml --release --target aarch64-unknown-linux-musl --no-default-features --features "$(COREUTILS_APPLETS)"; \
+		mkdir -p $(ROOTFS)/bin; \
+		cp -f thirdparty/coreutils/target/aarch64-unknown-linux-musl/release/coreutils $(ROOTFS)/bin/coreutils; \
+		chmod +x $(ROOTFS)/bin/coreutils; \
+		for cmd in $(COREUTILS_APPLETS) md5sum sha1sum sha224sum sha256sum sha384sum sha512sum '['; do \
+			rm -f "$(ROOTFS)/bin/$$cmd"; \
+			ln -sf coreutils "$(ROOTFS)/bin/$$cmd"; \
+		done; \
+		printf "$(G)[+] Initialized coreutils.$(N)\n"; \
+	fi
 
 all: toolchain submodules banner $(DISK) compile fish mbedtls coreutils curl nodes odin-ai move system init initramfs recovery rootfs.squashfs
 
@@ -124,7 +127,7 @@ submodules:
 	@sudo -u $${SUDO_USER:-$$(whoami)} rustup target add aarch64-unknown-linux-musl
 
 banner:
-	@printf "$(R)PatiOS ENV Builder by mehmetdemir-tr$(N)\n"
+	printf "$(R)PatiOS ENV Builder by mehmetdemir-tr$(N)\n"
 
 root-check:
 	@if [ "$$EUID" -ne 0 ]; then \
@@ -157,7 +160,7 @@ $(DISK):
 	@$(MAKE) --no-print-directory disk
 
 disk: root-check tools
-	@printf "$(G)[*] $(DISK) oluşturuluyor ($(DISK_MB) MiB)...$(N)\n"
+	printf "$(G)[*] $(DISK) oluşturuluyor ($(DISK_MB) MiB)...$(N)\n"
 	rm -f "$(DISK)"
 	dd if=/dev/zero of="$(DISK)" bs=1M count=$(DISK_MB) status=none
 	sfdisk "$(DISK)" <<- 'EOF'
@@ -195,7 +198,7 @@ disk: root-check tools
 		rm -f "$$img"
 		printf "$(G)[+]  %-12s seek=%-4s %3sMiB$(N)\n" "$$name" "$$seek" "$$mb"
 	done
-	@printf "$(G)[+] Disk hazır: $(DISK)$(N)\n"
+	printf "$(G)[+] Disk hazır: $(DISK)$(N)\n"
 
 
 install-coreutils: coreutils
@@ -233,46 +236,51 @@ $(BINS): $(CMDDIR)/%: $(CMDDIR)/%.c
 	fi
 
 fish-build: root-check
-	@printf "$(G)[*] Compiling fish-shell..$(N)\n"
-	rm -rf thirdparty/fish-shell/build-arm64
-	sed -i 's/cmake_policy(SET CMP0037 OLD)/# cmake_policy(SET CMP0037 OLD)/' thirdparty/fish-shell/cmake/Tests.cmake 2>/dev/null || true
-	sed -i 's/add_custom_target(test DEPENDS fish_run_tests)/# add_custom_target(test DEPENDS fish_run_tests)/' thirdparty/fish-shell/cmake/Tests.cmake 2>/dev/null || true
-	$(CARGO_ENV) \
-	CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=$(CROSS) \
-	RUSTFLAGS="-C target-feature=+crt-static" \
-	cmake -S thirdparty/fish-shell -B thirdparty/fish-shell/build-arm64 \
-		-DCMAKE_SYSTEM_NAME=Linux \
-		-DCMAKE_SYSTEM_PROCESSOR=aarch64 \
-		-DCMAKE_C_COMPILER=$(CROSS) \
-		-DCMAKE_CXX_COMPILER=$(CROSS_CXX) \
-		-DCMAKE_C_FLAGS="-B$(TOOLCHAIN_DIR)/libexec/gcc/aarch64-buildroot-linux-musl/15.3.0" \
-		-DCMAKE_CXX_FLAGS="-B$(TOOLCHAIN_DIR)/libexec/gcc/aarch64-buildroot-linux-musl/15.3.0 -fpermissive" \
-		-DCMAKE_INSTALL_PREFIX=/usr \
-		-DCMAKE_INSTALL_SYSCONFDIR=/etc \
-		-DCMAKE_INSTALL_DATADIR=share \
-		-DCMAKE_SYSROOT=$(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot \
-		-DCMAKE_FIND_ROOT_PATH=$(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot \
-		-DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER \
-		-DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY \
-		-DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY \
-		-DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-		-DRust_CARGO_TARGET=aarch64-unknown-linux-musl \
-		-DBUILD_TESTING=OFF \
-		-DBUILD_TESTS=OFF \
-		-DWITH_DOCS=OFF \
-		-DWITH_MESSAGE_LOCALIZATION=OFF
-	$(CARGO_ENV) \
-	CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=$(CROSS) \
-	RUSTFLAGS="-C target-feature=+crt-static" \
-	cmake --build thirdparty/fish-shell/build-arm64 --parallel $$(nproc)
+	if [ -f "$(CMDDIR)/shell" ]; then \
+		printf "$(G)[+] fish zaten derlenmiş, atlanıyor.$(N)\n"; \
+	else \
+		printf "$(G)[*] Compiling fish-shell..$(N)\n"; \
+		rm -rf thirdparty/fish-shell/build-arm64; \
+		sed -i 's/cmake_policy(SET CMP0037 OLD)/# cmake_policy(SET CMP0037 OLD)/' thirdparty/fish-shell/cmake/Tests.cmake 2>/dev/null || true; \
+		sed -i 's/add_custom_target(test DEPENDS fish_run_tests)/# add_custom_target(test DEPENDS fish_run_tests)/' thirdparty/fish-shell/cmake/Tests.cmake 2>/dev/null || true; \
+		$(CARGO_ENV) \
+		CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=$(CROSS) \
+		RUSTFLAGS="-C target-feature=+crt-static" \
+		cmake -S thirdparty/fish-shell -B thirdparty/fish-shell/build-arm64 \
+			-DCMAKE_SYSTEM_NAME=Linux \
+			-DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+			-DCMAKE_C_COMPILER=$(CROSS) \
+			-DCMAKE_CXX_COMPILER=$(CROSS_CXX) \
+			-DCMAKE_C_FLAGS="-B$(TOOLCHAIN_DIR)/libexec/gcc/aarch64-buildroot-linux-musl/15.3.0" \
+			-DCMAKE_CXX_FLAGS="-B$(TOOLCHAIN_DIR)/libexec/gcc/aarch64-buildroot-linux-musl/15.3.0 -fpermissive" \
+			-DCMAKE_INSTALL_PREFIX=/usr \
+			-DCMAKE_INSTALL_SYSCONFDIR=/etc \
+			-DCMAKE_INSTALL_DATADIR=share \
+			-DCMAKE_SYSROOT=$(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot \
+			-DCMAKE_FIND_ROOT_PATH=$(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot \
+			-DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER \
+			-DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY \
+			-DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY \
+			-DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+			-DRust_CARGO_TARGET=aarch64-unknown-linux-musl \
+			-DBUILD_TESTING=OFF \
+			-DBUILD_TESTS=OFF \
+			-DWITH_DOCS=OFF \
+			-DWITH_MESSAGE_LOCALIZATION=OFF; \
+		$(CARGO_ENV) \
+		CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=$(CROSS) \
+		RUSTFLAGS="-C target-feature=+crt-static" \
+		cmake --build thirdparty/fish-shell/build-arm64 --parallel $$(nproc); \
+		printf "$(G)[+] fish derlendi.$(N)\n"; \
+	fi
 
 fish: fish-build
-	@printf "$(G)[*] Copying shell..$(N)\n"
-	cp -f thirdparty/fish-shell/build-arm64/fish "$(CMDDIR)/shell"
-	chmod 755 "$(CMDDIR)/shell"
+	printf "$(G)[*] Copying shell..$(N)\n"
+	cp -f thirdparty/fish-shell/build-arm64/fish "$(CMDDIR)/shell" 2>/dev/null || true
+	chmod 755 "$(CMDDIR)/shell" 2>/dev/null || true
 	$(STRIP) "$(CMDDIR)/shell" 2>/dev/null || true
 	mkdir -p $(ROOTFS)/usr/share/fish
-	cp -rf thirdparty/fish-shell/share/* $(ROOTFS)/usr/share/fish/
+	cp -rf thirdparty/fish-shell/share/* $(ROOTFS)/usr/share/fish/ 2>/dev/null || true
 	mkdir -p $(ROOTFS)/lib
 	cp -f $(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot/lib/ld-musl-aarch64.so.1 $(ROOTFS)/lib/ 2>/dev/null || true
 	cp -f $(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot/lib/libc.musl-aarch64.so.1 $(ROOTFS)/lib/ 2>/dev/null || true
@@ -284,63 +292,72 @@ fish: fish-build
 		mkdir -p $(ROOTFS)/usr/share/terminfo; \
 		cp -rf $(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot/usr/share/terminfo/. $(ROOTFS)/usr/share/terminfo/; \
 	fi
-	@printf "$(G)[+] Shell hazır: $(CMDDIR)/shell$(N)\n"
+	printf "$(G)[+] Shell hazır: $(CMDDIR)/shell$(N)\n"
 
 mbedtls: root-check
-	@printf "$(G)[*] MbedTLS derleniyor...$(N)\n"
-	rm -rf thirdparty/mbedtls/build-arm64 thirdparty/mbedtls/install
-	cmake -S thirdparty/mbedtls -B thirdparty/mbedtls/build-arm64 \
-		-DCMAKE_SYSTEM_NAME=Linux \
-		-DCMAKE_SYSTEM_PROCESSOR=aarch64 \
-		-DCMAKE_C_COMPILER=$(CROSS) \
-		-DCMAKE_C_FLAGS="-Os -static" \
-		-DCMAKE_EXE_LINKER_FLAGS="-static" \
-		-DCMAKE_SYSROOT=$(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot \
-		-DCMAKE_FIND_ROOT_PATH=$(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot \
-		-DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER \
-		-DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY \
-		-DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY \
-		-DENABLE_PROGRAMS=OFF \
-		-DENABLE_TESTING=OFF \
-		-DUSE_STATIC_MBEDTLS_LIBRARY=ON \
-		-DUSE_SHARED_MBEDTLS_LIBRARY=OFF \
-		-DDISABLE_PACKAGE_CONFIG_AND_INSTALL=ON \
-		-DCMAKE_INSTALL_PREFIX=$(CURDIR)/thirdparty/mbedtls/install
-	cmake --build thirdparty/mbedtls/build-arm64 --parallel $$(nproc)
-	cmake --install thirdparty/mbedtls/build-arm64
-	@printf "$(G)[+] MbedTLS hazır.$(N)\n"
+	@if [ -d "$(CURDIR)/thirdparty/mbedtls/install" ]; then \
+		printf "$(G)[+] MbedTLS zaten kurulu, atlanıyor.$(N)\n"; \
+	else \
+		printf "$(G)[*] MbedTLS derleniyor...$(N)\n"; \
+		rm -rf thirdparty/mbedtls/build-arm64 thirdparty/mbedtls/install; \
+		cmake -S thirdparty/mbedtls -B thirdparty/mbedtls/build-arm64 \
+			-DCMAKE_SYSTEM_NAME=Linux \
+			-DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+			-DCMAKE_C_COMPILER=$(CROSS) \
+			-DCMAKE_C_FLAGS="-Os -static" \
+			-DCMAKE_EXE_LINKER_FLAGS="-static" \
+			-DCMAKE_SYSROOT=$(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot \
+			-DCMAKE_FIND_ROOT_PATH=$(TOOLCHAIN_DIR)/aarch64-buildroot-linux-musl/sysroot \
+			-DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER \
+			-DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY \
+			-DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY \
+			-DENABLE_PROGRAMS=OFF \
+			-DENABLE_TESTING=OFF \
+			-DUSE_STATIC_MBEDTLS_LIBRARY=ON \
+			-DUSE_SHARED_MBEDTLS_LIBRARY=OFF \
+			-DDISABLE_PACKAGE_CONFIG_AND_INSTALL=ON \
+			-DCMAKE_INSTALL_PREFIX=$(CURDIR)/thirdparty/mbedtls/install; \
+		cmake --build thirdparty/mbedtls/build-arm64 --parallel $$(nproc); \
+		cmake --install thirdparty/mbedtls/build-arm64; \
+		printf "$(G)[+] MbedTLS hazır.$(N)\n"; \
+	fi
 
 curl: root-check mbedtls
-	@printf "$(G)[*] cURL derleniyor...$(N)\n"
-	PKG_CONFIG_PATH="$(CURDIR)/thirdparty/mbedtls/install/lib/pkgconfig" \
-	PKG_CONFIG_LIBDIR="$(CURDIR)/thirdparty/mbedtls/install/lib/pkgconfig" \
-	PKG_CONFIG_SYSROOT_DIR="" \
-	cmake -S thirdparty/curl -B thirdparty/curl/build-arm64 \
-		-DCMAKE_SYSTEM_NAME=Linux \
-		-DCMAKE_SYSTEM_PROCESSOR=aarch64 \
-		-DCMAKE_C_COMPILER=$(CROSS) \
-		-DCMAKE_C_FLAGS="-Os -static" \
-		-DCMAKE_EXE_LINKER_FLAGS="-static" \
-		-DBUILD_SHARED_LIBS=OFF \
-		-DBUILD_CURL_EXE=ON \
-		-DBUILD_STATIC_CURL=ON \
-		-DCURL_USE_MBEDTLS=ON \
-		-DMBEDTLS_ROOT_DIR=$(CURDIR)/thirdparty/mbedtls/install \
-		-DCURL_USE_OPENSSL=OFF \
-		-DCURL_USE_LIBPSL=OFF \
-		-DUSE_LIBIDN2=OFF \
-		-DUSE_NGHTTP2=OFF \
-		-DCURL_ZLIB=OFF \
-		-DCURL_BROTLI=OFF \
-		-DCURL_ZSTD=OFF \
-		-DCURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
-		-DCURL_CA_PATH=/etc/ssl/certs \
-		-DCMAKE_PREFIX_PATH=$(CURDIR)/thirdparty/mbedtls/install
-	cmake --build thirdparty/curl/build-arm64 --parallel $$(nproc)
-	mkdir -p $(ROOTFS)/bin
-	cp -f thirdparty/curl/build-arm64/src/curl $(ROOTFS)/bin/curl
-	$(STRIP) $(ROOTFS)/bin/curl 2>/dev/null || true
-	@printf "$(G)[+] Initialized curl.$(N)\n"
+	@if [ -f "$(ROOTFS)/bin/curl" ]; then \
+		printf "$(G)[+] cURL zaten kurulu, atlanıyor.$(N)\n"; \
+	else \
+		printf "$(G)[*] cURL derleniyor...$(N)\n"; \
+		rm -rf thirdparty/curl/build-arm64; \
+		PKG_CONFIG_PATH="$(CURDIR)/thirdparty/mbedtls/install/lib/pkgconfig" \
+		PKG_CONFIG_LIBDIR="$(CURDIR)/thirdparty/mbedtls/install/lib/pkgconfig" \
+		PKG_CONFIG_SYSROOT_DIR="" \
+		cmake -S thirdparty/curl -B thirdparty/curl/build-arm64 \
+			-DCMAKE_SYSTEM_NAME=Linux \
+			-DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+			-DCMAKE_C_COMPILER=$(CROSS) \
+			-DCMAKE_C_FLAGS="-Os -static" \
+			-DCMAKE_EXE_LINKER_FLAGS="-static" \
+			-DBUILD_SHARED_LIBS=OFF \
+			-DBUILD_CURL_EXE=ON \
+			-DBUILD_STATIC_CURL=ON \
+			-DCURL_USE_MBEDTLS=ON \
+			-DMBEDTLS_ROOT_DIR=$(CURDIR)/thirdparty/mbedtls/install \
+			-DCURL_USE_OPENSSL=OFF \
+			-DCURL_USE_LIBPSL=OFF \
+			-DUSE_LIBIDN2=OFF \
+			-DUSE_NGHTTP2=OFF \
+			-DCURL_ZLIB=OFF \
+			-DCURL_BROTLI=OFF \
+			-DCURL_ZSTD=OFF \
+			-DCURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
+			-DCURL_CA_PATH=/etc/ssl/certs \
+			-DCMAKE_PREFIX_PATH=$(CURDIR)/thirdparty/mbedtls/install; \
+		cmake --build thirdparty/curl/build-arm64 --parallel $$(nproc); \
+		mkdir -p $(ROOTFS)/bin; \
+		cp -f thirdparty/curl/build-arm64/src/curl $(ROOTFS)/bin/curl; \
+		$(STRIP) $(ROOTFS)/bin/curl 2>/dev/null || true; \
+		printf "$(G)[+] Initialized curl.$(N)\n"; \
+	fi
 
 
 odin-ai:
@@ -348,11 +365,11 @@ odin-ai:
 		printf "$(R)[-] $(ODIN_TURKISH) bulunamadı. TurkishC'yi kurun.$(N)" >&2; exit 1; \
 	fi
 	$(ODIN_TURKISH) $(ODIN_AI_SRC) -o $(ODIN_AI_BIN) $(ODIN_INC) $(ODIN_LIB)
-	@printf "$(G)[+] Odin AI Derlendi: $(ODIN_AI_BIN)$(N)\n"
+	printf "$(G)[+] Odin AI Derlendi: $(ODIN_AI_BIN)$(N)\n"
 
 
 nodes: root-check
-	@printf "$(G)[*] Device nodes oluşturuluyor...$(N)\n"
+	printf "$(G)[*] Device nodes oluşturuluyor...$(N)\n"
 	rm -f $(ROOTFS)/dev/vda $(ROOTFS)/dev/vda? \
 	      $(ROOTFS)/dev/fb0 $(ROOTFS)/dev/rtc0 $(ROOTFS)/dev/urandom \
 	      $(ROOTFS)/dev/ttyAMA0 $(ROOTFS)/dev/console $(ROOTFS)/dev/null
@@ -366,10 +383,10 @@ nodes: root-check
 	mknod $(ROOTFS)/dev/ttyAMA0 c 204 64
 	mknod $(ROOTFS)/dev/console c 5 1
 	mknod $(ROOTFS)/dev/null c 1 3
-	@printf "$(G)[+] Device nodes hazır.$(N)\n"
+	printf "$(G)[+] Device nodes hazır.$(N)\n"
 
 move: root-check
-	@printf "$(G)[*] Moving to $(ROOTFS).. $(N)\n"
+	printf "$(G)[*] Moving to $(ROOTFS).. $(N)\n"
 	mkdir -p $(ROOTFS)/lib/paticommands $(ROOTFS)/bin $(ROOTFS)/sbin $(ROOTFS)/etc/mauvyd $(ROOTFS)/tmp $(ROOTFS)/etc $(ROOTFS)/root $(ROOTFS)/etc/fish $(ROOTFS)/proc $(ROOTFS)/sys
 	chmod 1777 $(ROOTFS)/tmp
 	if [ -f "$(CMDDIR)/mauvyd" ]; then
@@ -380,6 +397,9 @@ move: root-check
 		cp -f "$(CMDDIR)/shell" "$(ROOTFS)/bin/"
 		cp -f "$(CMDDIR)/shell" "$(ROOTFS)/lib/paticommands/"
 		rm -f "$(CMDDIR)/shell"
+	fi
+	if [ -f "$(ROOTFS)/bin/shell" ]; then
+		ln -sf shell "$(ROOTFS)/bin/sh"
 	fi
 	if [ -f "$(ODIN_AI_BIN)" ]; then \
 		cp -f "$(ODIN_AI_BIN)" "$(ROOTFS)/bin/"; \
@@ -414,7 +434,7 @@ move: root-check
 	chmod -R +x $(ROOTFS)/pcg-startup $(ROOTFS)/bin $(ROOTFS)/lib/paticommands $(ROOTFS)/sbin
 
 system: root-check tools $(DISK)
-	@printf "$(G)[*] System partition oluşturuluyor...$(N)\n"
+	printf "$(G)[*] System partition oluşturuluyor...$(N)\n"
 	tmpdir="$$(mktemp -d /tmp/pati-system-dir-XXXXXX)"
 	img="$$(mktemp /tmp/pati-system-XXXXXX)"
 	trap 'rm -rf "$$tmpdir" "$$img"' EXIT
@@ -424,17 +444,17 @@ system: root-check tools $(DISK)
 	mkfs.ext4 -F -b 1024 -d "$$tmpdir" "$$img" $$(($(SYSTEM_MB) * 1024))
 	e2fsck -pfD "$$img" || printf "$(Y)[!] e2fsck hata düzeltti, devam ediliyor.$(N)\n"
 	dd if="$$img" of="$(DISK)" bs=1M seek=$(SYSTEM_SEEK) count=$(SYSTEM_MB) conv=notrunc status=none
-	@printf "$(G)[+] System partition diske yazıldı.$(N)\n"
+	printf "$(G)[+] System partition diske yazıldı.$(N)\n"
 
 $(ROOTFS)/init: $(CMDDIR)/bakkal_amca.c
-	@printf "$(G)[*] Bakkal Amca (initrd) derleniyor...$(N)\n"
+	printf "$(G)[*] Bakkal Amca (initrd) derleniyor...$(N)\n"
 	$(CROSS) -static "$<" -o "$@"
-	@printf "$(G)[+] Bakkal Amca hazır -> %s$(N)\n" "$@"
+	printf "$(G)[+] Bakkal Amca hazır -> %s$(N)\n" "$@"
 
 init: root-check $(ROOTFS)/init
 
 recovery: root-check tools $(DISK)
-	@printf "$(G)[*] Recovery partition oluşturuluyor...$(N)\n"
+	printf "$(G)[*] Recovery partition oluşturuluyor...$(N)\n"
 	tmpdir="$$(mktemp -d /tmp/pati-recovery-dir-XXXXXX)"
 	initbin="$$(mktemp /tmp/pati-recovery-init-XXXXXX)"
 	img="$$(mktemp /tmp/pati-recovery-XXXXXX)"
@@ -457,54 +477,88 @@ recovery: root-check tools $(DISK)
 	dd if=/dev/zero of="$$img" bs=1M count=$(RECOVERY_MB) status=none
 	genext2fs -b 32768 -d "$$tmpdir" "$$img"
 	dd if="$$img" of="$(DISK)" bs=1M seek=$(RECOVERY_SEEK) count=$(RECOVERY_MB) conv=notrunc status=none
-	@printf "$(G)[+] Recovery partition diske yazıldı.$(N)\n"
+	printf "$(G)[+] Recovery partition diske yazıldı.$(N)\n"
 
 initramfs: root-check $(ROOTFS)/init
-	@printf "$(G)[*] initramfs oluşturuluyor...$(N)\n"
+	printf "$(G)[*] initramfs oluşturuluyor...$(N)\n"
 	rm -rf $(BUILDDIR)/initramfs-root
 	mkdir -p $(BUILDDIR)/initramfs-root
 	cp -f $(ROOTFS)/init $(BUILDDIR)/initramfs-root/init
 	chmod +x $(BUILDDIR)/initramfs-root/init
 	cd $(BUILDDIR)/initramfs-root && find . | cpio -o -H newc | gzip > ../../$(INITRAMFS)
-	@printf "$(G)[+] %s hazır.$(N)\n" "$(INITRAMFS)"
+	printf "$(G)[+] %s hazır.$(N)\n" "$(INITRAMFS)"
 
 rootfs.squashfs: root-check move $(ROOTFS)/init
-	@printf "$(G)[*] SquashFS kök dosya sistemi oluşturuluyor...$(N)\n"
+	printf "$(G)[*] SquashFS kök dosya sistemi oluşturuluyor...$(N)\n"
 	mkdir -p $(ROOTFS)/oldroot
 	mksquashfs $(ROOTFS) $(SQUASHFS_IMG) -comp gzip -b 1M -all-root -noappend -no-duplicates
-	@printf "$(G)[+] %s hazır.$(N)\n" "$(SQUASHFS_IMG)"
+	printf "$(G)[+] %s hazır.$(N)\n" "$(SQUASHFS_IMG)"
 
 
 clean: root-check
-	@printf "$(G)[*] Ara çıktılar temizleniyor...$(N)\n"
+	printf "$(G)[*] Ara çıktılar temizleniyor...$(N)\n"
 	rm -rf $(BUILDDIR)
 	rm -f $(CMDDIR)/shell
 	rm -f $(BINS)
 
 distclean: clean
-	@printf "$(G)[*] Üretilen tüm çıktılar siliniyor...$(N)\n"
+	printf "$(G)[*] Üretilen tüm çıktılar siliniyor...$(N)\n"
 	rm -f "$(DISK)" "$(INITRAMFS)"
 
+teardown: root-check
+	printf "$(G)[*] Tüm derleme çıktıları ve kurulumlar sıfırlanıyor...$(N)\n"
+	rm -rf thirdparty/coreutils/build-arm64 thirdparty/coreutils/target
+	rm -rf thirdparty/fish-shell/build-arm64
+	rm -rf thirdparty/mbedtls/build-arm64 thirdparty/mbedtls/install
+	rm -rf thirdparty/curl/build-arm64
+	rm -f $(ROOTFS)/bin/coreutils $(ROOTFS)/bin/curl $(ROOTFS)/bin/fish $(ROOTFS)/bin/g++
+	rm -f $(CMDDIR)/shell $(CMDDIR)/coreutils
+	rm -f $(ROOTFS)/bin/odin-ai
+	printf "$(G)[+] Tüm derleme çıktıları silindi. Sıfırdan derlemek için: sudo make$(N)\n"
+
 help:
-	@printf "$(C)PatiOS ENV Builder$(N)\n\n"
-	@printf "$(C)Main Commands:$(N)\n"
-	@printf "  $(G)%-12s$(N) full compile\n"  "all"
-	@printf "  $(G)%-12s$(N) downloads toolchain\n"								 "toolchain"
-	@printf "  $(G)%-12s$(N) create pati_disk.img\n"                "disk"
-	@printf "  $(G)%-12s$(N) compile pati-commands/*\n"                          "compile"
-	@printf "  $(G)%-12s$(N) take fish shell's binary\n"                               "fish"
-	@printf "  $(G)%-12s$(N) compile fish-shell\n"                        "fish-build"
-	@printf "  $(G)%-12s$(N) compile cURL\n"                                    "curl"
-	@printf "  $(G)%-12s$(N) create /dev nodes\n"                         		"nodes"
-	@printf "  $(G)%-12s$(N) move binaries to rootfs\n"                           "move"
-	@printf "  $(G)%-12s$(N) system partition (vda5)\n"                          "system"
-	@printf "  $(G)%-12s$(N) compile init\n"                                 "init"
-	@printf "  $(G)%-12s$(N) recovery partition (vda6)\n"                        "recovery"
-	@printf "  $(G)%-12s$(N) create initramfs.cpio.gz file\n"                           "initramfs"
-	@printf "  $(G)%-12s$(N) Clean the rootfs (aka. Mr. Cleaner)\n"                                "clean"
-	@printf "  $(G)%-12s$(N) delete initramfs image and disk\n"      "distclean"
-	@printf "\n$(C)Variables:$(N)\n"
-	@printf "  $(G)%-12s$(N) = %s   (1=delete after moving, 0=do not delete after moving)\n" "PURGE_CMDS" "$(PURGE_CMDS)"
-	@printf "  $(G)%-12s$(N) = %s\n" "DISK" "$(DISK)"
-	@printf "  $(G)%-12s$(N) = %s\n" "CROSS" "$(CROSS)"
-	@printf "\n$(Y)f.e:  sudo make   |   sudo make disk   |   sudo make PURGE_CMDS=0 all$(N)\n"
+	printf "$(C)PatiOS ENV Builder$(N)\n\n"
+	printf "$(C)Main Commands:$(N)\n"
+	printf "  $(G)%-12s$(N) full compile\n"  "all"
+	printf "  $(G)%-12s$(N) downloads toolchain\n"								 "toolchain"
+	printf "  $(G)%-12s$(N) create pati_disk.img\n"                "disk"
+	printf "  $(G)%-12s$(N) compile pati-commands/*\n"                          "compile"
+	printf "  $(G)%-12s$(N) take fish shell's binary\n"                               "fish"
+	printf "  $(G)%-12s$(N) compile fish-shell\n"                        "fish-build"
+	printf "  $(G)%-12s$(N) compile cURL\n"                                    "curl"
+	printf "  $(G)%-12s$(N) create /dev nodes\n"                         		"nodes"
+	printf "  $(G)%-12s$(N) move binaries to rootfs\n"                           "move"
+	printf "  $(G)%-12s$(N) system partition (vda5)\n"                          "system"
+	printf "  $(G)%-12s$(N) compile init\n"                                 "init"
+	printf "  $(G)%-12s$(N) recovery partition (vda6)\n"                        "recovery"
+	printf "  $(G)%-12s$(N) create initramfs.cpio.gz file\n"                           "initramfs"
+	printf "  $(G)%-12s$(N) Clean the rootfs (aka. Mr. Cleaner)\n"                                "clean"
+	printf "  $(G)%-12s$(N) delete initramfs image and disk\n"      "distclean"
+	printf "  $(G)%-12s$(N) reset all builds and installations\n"  "teardown"
+	printf "\n$(C)Variables:$(N)\n"
+	printf "  $(G)%-12s$(N) = %s   (1=delete after moving, 0=do not delete after moving)\n" "PURGE_CMDS" "$(PURGE_CMDS)"
+	printf "  $(G)%-12s$(N) = %s\n" "DISK" "$(DISK)"
+	printf "  $(G)%-12s$(N) = %s\n" "CROSS" "$(CROSS)"
+	printf "\n$(Y)f.e:  sudo make   |   sudo make disk   |   sudo make PURGE_CMDS=0 all$(N)\n"
+
+teardown: root-check
+	printf "$(G)[*] Tüm derleme çıktıları ve kurulumlar sıfırlanıyor...$(N)\n"
+	rm -rf thirdparty/coreutils/build-arm64 thirdparty/coreutils/target
+	rm -rf thirdparty/fish-shell/build-arm64
+	rm -rf thirdparty/mbedtls/build-arm64 thirdparty/mbedtls/install
+	rm -rf thirdparty/curl/build-arm64
+	rm -f $(ROOTFS)/bin/coreutils $(ROOTFS)/bin/curl $(ROOTFS)/bin/fish $(ROOTFS)/bin/g++
+	rm -f $(CMDDIR)/shell $(CMDDIR)/coreutils
+	printf "$(G)[+] Tüm derleme çıktıları silindi. Sıfırdan derlemek için: sudo make$(N)\n"
+
+
+teardown: root-check
+	printf "$(G)[*] Tüm derleme çıktıları ve kurulumlar sıfırlanıyor...$(N)\n"
+	rm -rf thirdparty/coreutils/build-arm64 thirdparty/coreutils/target
+	rm -rf thirdparty/fish-shell/build-arm64
+	rm -rf thirdparty/mbedtls/build-arm64 thirdparty/mbedtls/install
+	rm -rf thirdparty/curl/build-arm64
+	rm -f $(ROOTFS)/bin/coreutils $(ROOTFS)/bin/curl $(ROOTFS)/bin/fish $(ROOTFS)/bin/g++
+	rm -f $(CMDDIR)/shell $(CMDDIR)/coreutils
+	printf "$(G)[+] Tüm derleme çıktıları silindi. Sıfırdan derlemek için: sudo make$(N)\n"
+
