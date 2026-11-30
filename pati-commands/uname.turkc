@@ -1,0 +1,34 @@
+dahilet <stdio.h>
+dahilet <sys/utsname.h>
+dahilet <string.h>
+
+tamsayi ana_fonksiyon(tamsayi argc, karakter *argv[]) basla
+    yapi utsname u;
+    eger (uname(&u) < 0) basla
+        perror("uname");
+        don 1;
+    bitir
+
+    tamsayi all = 0, s = 0, n = 0, r = 0, v = 0, m = 0;
+    icin (tamsayi i = 1; i < argc; i++) basla
+        eger (strcmp(argv[i], "-a") == 0 || strcmp(argv[i], "--all") == 0) all = 1;
+        yoksa eger (strcmp(argv[i], "-s") == 0 || strcmp(argv[i], "--kernel-name") == 0) s = 1;
+        yoksa eger (strcmp(argv[i], "-n") == 0 || strcmp(argv[i], "--nodename") == 0) n = 1;
+        yoksa eger (strcmp(argv[i], "-r") == 0 || strcmp(argv[i], "--kernel-release") == 0) r = 1;
+        yoksa eger (strcmp(argv[i], "-v") == 0 || strcmp(argv[i], "--kernel-version") == 0) v = 1;
+        yoksa eger (strcmp(argv[i], "-m") == 0 || strcmp(argv[i], "--machine") == 0) m = 1;
+    bitir
+
+    eger (all || !(s || n || r || v || m)) basla
+        s = n = r = v = m = 1;
+    bitir
+
+    eger (s) yazdir("%s ", u.sysname);
+    eger (n) yazdir("%s ", u.nodename);
+    eger (r) yazdir("%s ", u.release);
+    eger (v) yazdir("%s ", u.version);
+    eger (m) yazdir("%s ", u.machine);
+    yazdir("\n");
+
+    don 0;
+bitir

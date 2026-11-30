@@ -48,6 +48,10 @@ SRCS := $(sort $(wildcard $(CMDDIR)/*.c))
 CMDS := $(filter-out $(addprefix $(CMDDIR)/,$(SKIP_C)),$(SRCS))
 BINS := $(CMDS:.c=)
 
+SRCST := $(sort $(wildcard $(CMDDIR)/*.turkc))
+CMDST := $(filter-out $(addprefix $(CMDDIR)/,$(SKIP_TURKC)),$(SRCST))
+BINST := $(CMDST:.turkc=)
+
 PARTITIONS := \
   2048:100:data:0 \
   208896:50:efs_current:1 \
@@ -216,16 +220,39 @@ install-coreutils: coreutils
 	done
 
 
-compile: $(BINS)
+compile: $(BINS) $(BINST)
 	@basari=0; hata=0
 	for b in $(BINS); do
 		if [ -f "$$b" ]; then basari=$$(( basari + 1 )); else hata=$$(( hata + 1 )); fi
 	done
 	if [ "$$hata" -gt 0 ]; then
-		printf "$(Y)[+] Derleme tamam: %s başarılı, %s hatalı — build devam ediyor.$(N)\n" "$$basari" "$$hata"
+		printf "$(Y)[+] C Derleme tamam: %s başarılı, %s hatalı — build devam ediyor.$(N)\n" "$$basari" "$$hata"
 	else
-		printf "$(G)[+] Derleme tamam: %s başarılı, 0 hatalı.$(N)\n" "$$basari"
+		printf "$(G)[+] C Derleme tamam: %s başarılı, 0 hatalı.$(N)\n" "$$basari"
 	fi
+
+	@basari1=0; hata1=0
+	for b2 in $(BINST); do
+		if [ -f "$$b2" ]; then basari1=$$(( basari1 + 1 )); else hata1=$$(( hata1 + 1 )); fi
+	done
+	if [ "$$hata1" -gt 0 ]; then
+		printf "$(Y)[+] TurkishC Derleme tamam: %s başarılı, %s hatalı — build devam ediyor.$(N)\n" "$$basari1" "$$hata1"
+	else
+		printf "$(G)[+] TurkishC Derleme tamam: %s başarılı, 0 hatalı.$(N)\n" "$$basari1"
+	fi
+
+$(BINST): $(CMDDIR)/%: $(CMDDIR)/%.turkc
+	@if ! command -v $(ODIN_TURKISH) >/dev/null 2>&1; then \
+		printf "$(R)[-] $(ODIN_TURKISH) bulunamadı. TurkishC'yi kurun.$(N)\n" >&2; exit 1; \
+	fi
+	src="$<"; out="$@"
+	if $(ODIN_TURKISH) "$$src" -o "$$out"; then
+		printf "$(G)[+] Derlendi (TurkishC): %s -> %s$(N)\n" "$$src" "$$out"
+	else
+		$(FAKEROOT) rm -f "$$out"
+		printf "$(R)[-] Hata (TurkishC): %s$(N)\n" "$$src"
+	fi
+
 
 $(BINS): $(CMDDIR)/%: $(CMDDIR)/%.c
 	@if [ ! -x "$(CROSS)" ]; then \
@@ -508,7 +535,7 @@ clean:
 	printf "$(G)[*] Ara çıktılar temizleniyor...$(N)\n"
 	$(FAKEROOT) rm  -rf $(BUILDDIR)
 	$(FAKEROOT) rm -f $(CMDDIR)/shell
-	$(FAKEROOT) rm -f $(BINS)
+	$(FAKEROOT) rm -f $(BINS) $(BINST)
 
 distclean: clean
 	printf "$(G)[*] Üretilen tüm çıktılar siliniyor...$(N)\n"
