@@ -2,7 +2,7 @@
 [![Language: C](https://img.shields.io/badge/Language-C-A8B9CC.svg)](https://ibm.com)
 [![AI Assisted](https://img.shields.io/badge/AI_Assisted-orange)](#)
 
-[<img src="assets/pati.png" width="100" align="right" alt="pati logo">]()
+[<img src="assets/kurnaz.png" width="100" align="right" alt="pati logo">]()
 
 **PatiOS** is a Linux From Scratch (LFS) distribution that runs on the Linux kernel, with core system components—such as the system manager and service utilities—written entirely in C.
 
