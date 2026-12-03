@@ -88,9 +88,7 @@ This project is released under the **GPL v3** license.
 **Development Note:** This project is being developed using a protocol focused on research and in-depth engineering. Rather than directly copying code while using artificial intelligence, we are prioritizing operating system theory, terminology research, and low-level logical reasoning.
 
 ## Things will be added soon:
-- LTE 4G Modem /dev/pts/X (Python)
-- AT Command Manager (Rust)
-- Things that users want =)
+- Things that users want :)
 
 ## Timeline:
 1. March 27, 2026 - Repo created (under the name “Pati”)
@@ -99,6 +97,8 @@ This project is released under the **GPL v3** license.
 4. May 19, 2026 - Special release commemorating the May 19 Atatürk Commemoration, Youth, and Sports Day
 5. July 2, 2026 - 2.6 Release
 6. November 16, 2026 - PatiOS-3.0 released
+7. November 19, 2026 - PatiOS-3.0-r2-IoT released
+8. December 3, 2026 - New Mascot: Kurnaz (Sly)!
 
 ---
 *Developer: [mehmetdemir-tr](https://github.com/mehmetdemir-tr)*
