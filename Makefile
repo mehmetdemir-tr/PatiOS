@@ -426,7 +426,7 @@ nodes:
 
 move:
 	printf "$(G)[*] Moving to $(ROOTFS).. $(N)\n"
-	$(FAKEROOT) mkdir  -p $(ROOTFS)/lib/paticommands $(ROOTFS)/bin $(ROOTFS)/sbin $(ROOTFS)/etc/mauvyd $(ROOTFS)/tmp $(ROOTFS)/etc $(ROOTFS)/root $(ROOTFS)/etc/fish $(ROOTFS)/proc $(ROOTFS)/sys
+	$(FAKEROOT) mkdir  -p $(ROOTFS)/lib/paticommands $(ROOTFS)/bin $(ROOTFS)/sbin $(ROOTFS)/etc/mauvyd $(ROOTFS)/data $(ROOTFS)/run $(ROOTFS)/tmp $(ROOTFS)/etc $(ROOTFS)/root $(ROOTFS)/etc/fish $(ROOTFS)/proc $(ROOTFS)/sys
 	$(FAKEROOT) chmod 1777 $(ROOTFS)/tmp
 	if [ -f "$(CMDDIR)/mauvyd" ]; then
 		$(FAKEROOT) cp -f "$(CMDDIR)/mauvyd" "$(ROOTFS)/sbin/init"
