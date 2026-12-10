@@ -1,0 +1,176 @@
+// Sancak - WebAssembly Uygulama Motoru
+
+#include "/tmp/turkishc.h"
+dahilet <stdio.h>
+dahilet <stdlib.h>
+dahilet <stdint.h>
+dahilet <string.h>
+dahilet "wasm3.h"
+dahilet "m3_env.h"
+dahilet "m3_api_wasi.h"
+
+tanimla PERM_LOG   (1 << 0)
+tanimla PERM_GPIO  (1 << 1)
+tanimla PERM_MODEM (1 << 2)
+tanimla PERM_NET   (1 << 3)
+
+turtanimi yapi __attribute__((packed)) basla
+    karakter magic[4];
+    uint16_t max_ram_kb;
+    uint32_t permissions;
+    uint32_t wasm_size;
+    uint16_t reserved;
+bitir SancakHeader;
+
+m3ApiRawFunction(sancak_host_log) basla 
+    m3ApiGetArg(int32_t, code);
+    yazdir("[Sancak] Kod: %d\n", code);
+    m3ApiSuccess();
+bitir
+
+m3ApiRawFunction(sancak_host_gpio_write) basla
+    m3ApiGetArg(int32_t, pin);
+    m3ApiGetArg(int32_t, value);
+    yazdir("[Sancak / GPIO] Eski PIN: %d -> Yeni PIN: %d\n", pin, value);
+    m3ApiSuccess();
+bitir
+
+bosluk print_permissions(uint32_t perms) basla
+    yazdir("Verilen İzinler     : ");
+    eger (perms == 0) basla yazdir("Hiçbir izin yok."); bitir
+    eger (perms & PERM_LOG)   yazdir("[LOG] ");
+    eger (perms & PERM_GPIO)  yazdir("[GPIO] ");
+    eger (perms & PERM_MODEM) yazdir("[4G-MODEM] ");
+    eger (perms & PERM_NET)   yazdir("[NETWORK] ");
+    yazdir("\n");
+bitir
+
+tamsayi inspect_snk(sabit karakter* filepath) basla
+    FILE* f = fopen(filepath, "rb");
+    eger (!f) basla perror("Dosya açılamadı"); don 1; bitir
+    
+    SancakHeader hdr;
+    eger (fread(&hdr, 1, buyukluk(SancakHeader), f) != buyukluk(SancakHeader)) basla
+        dyazdirf(stderr, "[UYARI] Geçersiz dosya türü, eski köye yeni adet mi getiriyorsun?\n");
+        fclose(f);
+        don 1;
+    bitir
+    fclose(f);
+
+    eger (memcmp(hdr.magic, "SNK1", 4) != 0) basla
+        dyazdirf(stderr, "[UYARI] Geçersiz başlık (header) imzası, .snk formatı bozuk!\n");
+        don 1;
+    bitir
+
+    yazdir("--- Sancak paket bilgisi ---\n");
+    yazdir("Dosya       : %s\n", filepath);
+    yazdir("Maks RAM    : %u KB (Kilobayt)\n", hdr.max_ram_kb);
+    yazdir("Wasm Boyutu : %u Bayt\n", hdr.wasm_size);
+    print_permissions(hdr.permissions);
+    don 0;
+bitir
+
+tamsayi run_snk(sabit karakter *filepath) basla
+    FILE* f = fopen(filepath, "rb");
+    eger (!f) basla perror("Paket açılamadı.. Neden?"); don 1; bitir
+    
+    SancakHeader hdr;
+    eger (fread(&hdr, 1, buyukluk(SancakHeader), f) != buyukluk(SancakHeader)) basla
+        dyazdirf(stderr, "[UYARI] Başlık okunamadı.\n");
+        fclose(f);
+        don 1;
+    bitir
+
+    eger (memcmp(hdr.magic, "SNK1", 4) != 0) basla
+        dyazdirf(stderr, "[UYARI] Geçersiz başlık imzası, bu bir SNK1 paketi değil!\n");
+        fclose(f);
+        don 1;
+    bitir
+
+    uint8_t* wasm_data = (uint8_t*)malloc(hdr.wasm_size);
+    eger (!wasm_data || fread(wasm_data, 1, hdr.wasm_size, f) != hdr.wasm_size) basla
+        dyazdirf(stderr, "[UYARI] Dosya bozuk.\n");
+        free(wasm_data);
+        fclose(f);
+        don 1;
+    bitir
+    fclose(f);
+
+    IM3Environment env = m3_NewEnvironment();
+    IM3Runtime runtime = m3_NewRuntime(env, 64 * 1024, BOS); // 64 KB Stack
+
+    // 1 WASM = 64 KB.
+    uint32_t max_pages = (hdr.max_ram_kb + 63) / 64;
+    eger (max_pages == 0) max_pages = 1;
+    runtime->memoryLimit = max_pages * 65536;
+
+    IM3Module module;
+    M3Result res = m3_ParseModule(env, &module, wasm_data, hdr.wasm_size);
+    eger (res) basla
+        dyazdirf(stderr, "[FATAL] Parse hatası: %s\n", res);
+        don 1;
+    bitir
+
+    res = m3_LoadModule(runtime, module);
+    eger (res) basla
+        dyazdirf(stderr, "[FATAL] Modül yüklenemedi: %s\n", res);
+        don 1;
+    bitir
+
+    res = m3_LinkWASI(module);
+    eger (res) basla
+        dyazdirf(stderr, "[FATAL] WASI Bağlantı hatası: %s\n", res);
+        don 1;
+    bitir
+
+    eger (hdr.permissions & PERM_LOG) basla
+        m3_LinkRawFunction(module, "sancak", "log", "v(i)", &sancak_host_log);
+    bitir
+
+    eger (hdr.permissions & PERM_GPIO) basla
+        m3_LinkRawFunction(module, "sancak", "gpio_write", "v(ii)", &sancak_host_gpio_write);
+    bitir
+
+    IM3Function func;
+    res = m3_FindFunction(&func, runtime, "_start");
+    eger (res) basla
+        res = m3_FindFunction(&func, runtime, "pati_main");
+        eger (res) basla
+            dyazdirf(stderr, "[UYARI] Giriş fonksiyonu (_start veya pati_main) bulunamadı, kodu kontrol ediniz.\n");
+            don 1;
+        bitir
+    bitir
+
+    yazdir("[Sancak] %s başlatılıyor.. | %u KB RAM\n", filepath, hdr.max_ram_kb);
+    res = m3_CallV(func);
+    eger (res) basla
+        eger (strcmp(res, m3Err_trapExit) != 0) basla
+            dyazdirf(stderr, "[Panic] Uygulama durduruldu: %s\n", res);
+            don 1;
+        bitir
+    bitir
+
+    m3_FreeRuntime(runtime);
+    m3_FreeEnvironment(env);
+    free(wasm_data);
+    don 0;
+bitir
+
+tamsayi ana_fonksiyon(tamsayi argc, karakter* argv[]) basla
+    eger (argc < 3) basla
+        yazdir("Sancak / Uygulama Motoru / Build: 10.12.2026 18:00\n");
+        yazdir("Kullanım:\n");
+        yazdir("  sancak run <dosya.snk>      - Paketi çalıştır\n");
+        yazdir("  sancak inspect <dosya.snk>  - Paketin içeriğini gösterir\n");
+        don 1;
+    bitir
+
+    eger (strcmp(argv[1], "run") == 0) basla
+        don run_snk(argv[2]);
+    bitir yoksa eger (strcmp(argv[1], "inspect") == 0) basla
+        don inspect_snk(argv[2]);
+    bitir yoksa basla
+        dyazdirf(stderr, "Eski köye yeni adet mi getiriyorsun? (%s)\n", argv[1]);
+        don 1;
+    bitir
+bitir

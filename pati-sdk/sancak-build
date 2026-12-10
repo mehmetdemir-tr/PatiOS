@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+import os
+import sys
+import struct
+import argparse
+import subprocess
+import tempfile
+
+PERM_MAP = {
+    "none":  0x00,
+    "log":   0x01,
+    "gpio":  0x02,
+    "modem": 0x04,
+    "net":   0x08,
+    "all":   0x0F,
+}
+
+
+MULTI3_STUB = """
+__int128 __multi3(__int128 a, __int128 b) {
+    unsigned __int128 ua = (unsigned __int128)a;
+    unsigned __int128 ub = (unsigned __int128)b;
+    unsigned __int128 res = 0;
+    while (ub) {
+        if (ub & 1) res += ua;
+        ua <<= 1;
+        ub >>= 1;
+    }
+    return (__int128)res;
+}
+"""
+
+def parse_permissions(perm_str):
+    if perm_str.startswith("0x"):
+        return int(perm_str, 16)
+    total = 0
+    for p in perm_str.lower().split(","):
+        p = p.strip()
+        if p in PERM_MAP:
+            total |= PERM_MAP[p]
+        else:
+            print(f"[HATA] Geçersiz izin: '{p}'. Seçenekler: log, gpio, modem, net, all, none")
+            sys.exit(1)
+    return total
+
+def get_wasi_paths():
+    try:
+        crt1 = subprocess.check_output(
+            "rpm -ql wasi-libc-static | grep 'crt1-command.o$' | head -n 1",
+            shell=True, stderr=subprocess.DEVNULL
+        ).decode().strip()
+        inc_dir = os.path.dirname(subprocess.check_output(
+            "rpm -ql wasi-libc-devel | grep 'stdio.h$' | head -n 1",
+            shell=True, stderr=subprocess.DEVNULL
+        ).decode().strip())
+        if crt1 and inc_dir:
+            return crt1, os.path.dirname(crt1), inc_dir
+    except Exception:
+        pass
+    print("[HATA] 'wasi-libc-static' ve 'wasi-libc-devel' kurulu değil!")
+    sys.exit(1)
+
+def compile_c(src_path, out_wasm, tmp_dir):
+    crt1, lib_dir, inc_dir = get_wasi_paths()
+    sdk_dir = os.path.dirname(os.path.abspath(__file__))
+    stub_file = os.path.join(tmp_dir, "builtins.c")
+    with open(stub_file, "w") as f:
+        f.write(MULTI3_STUB)
+
+    cmd = [
+        "clang", "--target=wasm32-wasip1", "-O2",
+        "-isystem", inc_dir, "-I", sdk_dir,
+        "-L", lib_dir, "-nostartfiles", "-nodefaultlibs",
+        crt1, src_path, stub_file, "-lc", "-lm",
+        "-o", out_wasm
+    ]
+    subprocess.run(cmd, check=True)
+
+def compile_rust(src_path, out_wasm):
+    cmd = ["rustc", "--target", "wasm32-wasip1", "-O", src_path, "-o", out_wasm]
+    subprocess.run(cmd, check=True)
+
+def compile_python(src_path, out_wasm, tmp_dir):
+    sdk_dir = os.path.dirname(os.path.abspath(__file__))
+    pocketpy_dir = os.path.abspath(os.path.join(sdk_dir, "..", "thirdparty", "pocketpy"))
+    if not os.path.exists(os.path.join(pocketpy_dir, "pocketpy.c")):
+        print(f"[HATA] PocketPy bulunamadı: {pocketpy_dir}/pocketpy.c")
+        sys.exit(1)
+
+    py_bytes = open(src_path, "rb").read() + b"\x00"
+    hex_array = ", ".join(f"0x{b:02x}" for b in py_bytes)
+
+    wrapper_c = os.path.join(tmp_dir, "py_wrapper.c")
+    with open(wrapper_c, "w") as f:
+        f.write(f"""
+#include <stdio.h>
+#include "pocketpy.h"
+#include "sancak.h"
+
+{MULTI3_STUB}
+
+static bool py_sancak_log(int argc, py_Ref argv) {{
+    PY_CHECK_ARGC(1);
+    PY_CHECK_ARG_TYPE(0, tp_int);
+    sancak_log((int)py_toint(py_arg(0)));
+    py_newnone(py_retval());
+    return true;
+}}
+
+static bool py_sancak_gpio(int argc, py_Ref argv) {{
+    PY_CHECK_ARGC(2);
+    PY_CHECK_ARG_TYPE(0, tp_int);
+    PY_CHECK_ARG_TYPE(1, tp_int);
+    sancak_gpio_write((int)py_toint(py_arg(0)), (int)py_toint(py_arg(1)));
+    py_newnone(py_retval());
+    return true;
+}}
+
+const unsigned char USER_SCRIPT[] = {{ {hex_array} }};
+
+int main() {{
+    py_initialize();
+    py_GlobalRef mod = py_newmodule("sancak");
+    py_bindfunc(mod, "log", py_sancak_log);
+    py_bindfunc(mod, "gpio", py_sancak_gpio);
+
+    if (!py_exec((const char*)USER_SCRIPT, "{os.path.basename(src_path)}", EXEC_MODE, NULL)) {{
+        py_printexc();
+        py_finalize();
+        return 1;
+    }}
+    py_finalize();
+    return 0;
+}}
+""")
+
+    crt1, lib_dir, inc_dir = get_wasi_paths()
+    cmd = [
+        "clang", "--target=wasm32-wasip1", "-O2",
+        "-DPK_ENABLE_OS=0", "-D_WASI_EMULATED_PROCESS_CLOCKS",
+        "-isystem", inc_dir, "-I", sdk_dir, "-I", pocketpy_dir,
+        "-L", lib_dir, "-nostartfiles", "-nodefaultlibs",
+        crt1, wrapper_c, os.path.join(pocketpy_dir, "pocketpy.c"),
+        "-lc", "-lm", "-lwasi-emulated-process-clocks",
+        "-o", out_wasm
+    ]
+    subprocess.run(cmd, check=True)
+
+def main():
+    parser = argparse.ArgumentParser(description="PatiOS Sancak (.snk) SDK Derleyici")
+    parser.add_argument("input", help="Kaynak dosya (.c, .py, .rs veya .wasm)")
+    parser.add_argument("-o", "--output", help="Çıktı .snk dosyası")
+    parser.add_argument("-r", "--ram", type=int, help="Maksimum RAM limiti (KB). Varsayılan: C/Rust=512, Python=4096")
+    parser.add_argument("-p", "--perms", default="log", help="İzinler: log,gpio,modem,net,all,none (Varsayılan: log)")
+    args = parser.parse_args()
+
+    if not os.path.exists(args.input):
+        print(f"[HATA] Dosya bulunamadı: {args.input}")
+        sys.exit(1)
+
+    ext = os.path.splitext(args.input)[1].lower()
+    out_snk = args.output or (os.path.splitext(args.input)[0] + ".snk")
+    perms_val = parse_permissions(args.perms)
+
+    ram_kb = args.ram if args.ram else (4096 if ext == ".py" else 512)
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        wasm_path = os.path.join(tmp_dir, "app.wasm")
+
+        if ext == ".c":
+            print(f"[] C derleniyor: {args.input}")
+            compile_c(args.input, wasm_path, tmp_dir)
+        elif ext == ".py":
+            print(f"[Sancak SDK] derleniyor: {args.input}")
+            compile_python(args.input, wasm_path, tmp_dir)
+        elif ext == ".rs":
+            print(f"[Sancak SDK] Rust derleniyor: {args.input}")
+            compile_rust(args.input, wasm_path)
+        elif ext == ".wasm":
+            wasm_path = args.input
+        else:
+            print(f"[HATA] Desteklenmeyen uzantı: {ext}")
+            sys.exit(1)
+
+        wasm_bytes = open(wasm_path, "rb").read()
+        header = struct.pack("<4sHIIH", b"SNK1", ram_kb, perms_val, len(wasm_bytes), 0)
+
+        with open(out_snk, "wb") as f:
+            f.write(header + wasm_bytes)
+
+        print(f"[OK] {out_snk} üretildi | Boyut: {len(header) + len(wasm_bytes)} Byte | RAM: {ram_kb} KB | İzin: 0x{perms_val:02X}")
+
+if __name__ == "__main__":
+    main()

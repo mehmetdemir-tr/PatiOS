@@ -13,3 +13,9 @@
 [submodule "thirdparty/mbedtls"]
 	path = thirdparty/mbedtls
 	url = https://github.com/Mbed-TLS/mbedtls
+[submodule "thirdparty/wasm3"]
+	path = thirdparty/wasm3
+	url = https://github.com/wasm3/wasm3
+[submodule "thirdparty/pocketpy"]
+	path = thirdparty/pocketpy
+	url = https://github.com/pocketpy/pocketpy.git
