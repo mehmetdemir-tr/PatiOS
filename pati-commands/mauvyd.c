@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdarg.h>
 #include <string.h>
 #include <unistd.h>
 #include <dirent.h>
@@ -23,27 +24,205 @@
 #include "mauvyd-headers/pcg.h"
 
 
+#define C_RESET "\033[0m"
+#define C_BOLD  "\033[1m"
+#define C_DIM   "\033[2m"
+#define C_GREEN "\033[0;32m"
+#define C_RED   "\033[0;31m"
+#define C_CYAN  "\033[0;36m"
+#define C_YELL  "\033[0;33m"
+
+static int ui_forced_cols(void) {
+    FILE *f = fopen("/etc/mauvyd/cols", "r");
+    if (!f) return 0;
+    int c = 0;
+    if (fscanf(f, "%d", &c) != 1) c = 0;
+    fclose(f);
+    return (c > 0 && c < 1000) ? c : 0;
+}
+
+static int fb_cols(void) {
+    FILE *f = fopen("/sys/class/graphics/fb0/virtual_size", "r");
+    if (!f) return 0;
+    int x = 0, y = 0;
+    int n = fscanf(f, "%d,%d", &x, &y);
+    fclose(f);
+    if (n != 2 || x <= 0) return 0;
+    return x / 8;
+}
+
 static int term_cols(void) {
+    int forced = ui_forced_cols();
+    if (forced) return forced;
+
+    int cols = 0;
     struct winsize w;
     if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &w) == 0 && w.ws_col > 0)
-        return w.ws_col;
-    return 80;
+        cols = w.ws_col;
+
+    int fb = fb_cols();
+    if (fb > cols) cols = fb;
+
+    if (cols <= 0) cols = 80;
+    return cols;
+}
+
+static int ui_width(void) {
+    int c = term_cols();
+    int w = c - 4;
+    if (w > 72) w = 72;
+    if (w < 36) w = 36;
+    return w;
+}
+
+static int ui_left(void) {
+    int left = (term_cols() - ui_width()) / 2;
+    return left > 0 ? left : 0;
+}
+
+static void ui_pad(void) {
+    for (int i = 0; i < ui_left(); i++) putchar(' ');
+}
+
+static void ui_center(const char *s) {
+    int pad = ui_left() + (ui_width() - (int)strlen(s)) / 2;
+    if (pad < 0) pad = 0;
+    for (int i = 0; i < pad; i++) putchar(' ');
+    printf("%s\n", s);
+}
+
+static void ui_art(void) {
+    static const char *art[] = {
+        "        ..                :",
+        "        +%*=+         +==%%%",
+        "        +%*===%      #==+%%+",
+        "        +%%%===%#%%%+==+%%+%",
+        "        ++%===++==+====+=%=%",
+        "        %+++====++++====+=+-",
+        "        %=+=====++++=====+=%",
+        "       %========+++=+======+=",
+        "       %+==++%+======*%+===+%",
+        "       %. .==++*====%+===.  %",
+        "       +--..:=+======== .---%",
+        "        @:---.======+. ---@",
+        "            %:..=+=:  -%",
+        "              @ %%%. %",
+        "                %%%*"
+    };
+    int n = (int)(sizeof(art) / sizeof(art[0]));
+
+    int minlead = 1 << 20, maxend = 0;
+    for (int i = 0; i < n; i++) {
+        int len = (int)strlen(art[i]);
+        int lead = (int)strspn(art[i], " ");
+        if (lead >= len) continue;         
+        if (lead < minlead) minlead = lead;
+        if (len > maxend) maxend = len;
+    }
+    if (minlead > maxend) minlead = 0;
+    int inkw = maxend - minlead;
+
+    int pad = ui_left() + (ui_width() - inkw) / 2;
+    if (pad < 0) pad = 0;
+    for (int i = 0; i < n; i++) {
+        for (int j = 0; j < pad; j++) putchar(' ');
+        printf("%s\n", art[i] + minlead);
+    }
+}
+
+static void ui_banner(void) {
+    printf("%s", C_RED);
+    ui_art();
+    printf("%s", C_RESET);
+    printf("%s", C_BOLD);
+    ui_center("PatiOS \"Watermelon\"  --  mauvyd");
+    printf("%s", C_RESET);
+    printf("%s", C_DIM);
+    ui_center("codename: sakir  |  service manager");
+    printf("%s", C_RESET);
+}
+
+static void ui_section(const char *title) {
+    printf("\n%s", C_BOLD);
+    ui_center(title);
+    printf("%s", C_RESET);
+}
+
+static void ui_note(const char *msg) {
+    ui_pad();
+    printf("  %s%s%s\n", C_DIM, msg, C_RESET);
+}
+
+static void ui_warn(const char *msg) {
+    ui_pad();
+    printf("  %s[!] %s%s\n", C_YELL, msg, C_RESET);
+}
+
+static void ui_task_begin(const char *label) {
+    int dots = ui_width() - (int)strlen(label) - 12;
+    if (dots < 2) dots = 2;
+    ui_pad();
+    printf("  %s ", label);
+    printf("%s", C_DIM);
+    for (int i = 0; i < dots; i++) putchar('.');
+    printf("%s ", C_RESET);
+    fflush(stdout);
+}
+
+static void ui_task_end(int ok) {
+    if (ok)
+        printf("%s[  OK  ]%s\n", C_GREEN, C_RESET);
+    else
+        printf("%s[ FAIL ]%s\n", C_RED, C_RESET);
+    fflush(stdout);
 }
 
 static void log_status(const char *msg, int ok) {
-    int cols = term_cols();
-    int pad = cols - (int)strlen(msg) - 6;
-    if (pad < 1) pad = 1;
+    ui_task_begin(msg);
+    ui_task_end(ok);
+    usleep(60000);
+}
 
-    printf("%s", msg);
-    for (int i = 0; i < pad; i++) putchar(' ');
+static void log_status_err(const char *msg, int ok, int err) {
+    log_status(msg, ok);
+    if (!ok) {
+        char note[192];
+        snprintf(note, sizeof(note), "hata: %s", strerror(err ? err : EIO));
+        ui_note(note);
+    }
+}
 
-    if (ok)
-        printf("[ \033[0;32mOK\033[0m ]\n");
-    else
-        printf("[\033[0;31mFAIL\033[0m]\n");
-    fflush(stdout);
-    usleep(80000);
+static void quiet_kernel_logs(void) {
+    FILE *k = fopen("/proc/sys/kernel/printk", "w");
+    if (!k) return;
+    fputs("1 4 1 7\n", k);
+    fclose(k);
+}
+
+static int ui_box_inner(void) {
+    int inner = ui_width() - 4;
+    if (inner < 26) inner = 26;
+    return inner;
+}
+
+static void ui_box_rule(void) {
+    int inner = ui_box_inner();
+    ui_pad();
+    putchar('+');
+    for (int i = 0; i < inner + 2; i++) putchar('-');
+    printf("+\n");
+}
+
+static void ui_box_line(const char *fmt, ...) {
+    char buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+
+    int inner = ui_box_inner();
+    ui_pad();
+    printf("| %-*.*s |\n", inner, inner, buf);
 }
 
 #define CONFIG_DIR "/etc/mauvyd"
@@ -52,6 +231,7 @@ static void log_status(const char *msg, int ok) {
 
 Service service_table[MAX_SERVICES];
 int service_count = 0;
+int console_owned = 0;
 sigset_t block_mask, old_mask;
 
 void setup_network(void);
@@ -64,20 +244,26 @@ void start_services(struct dirent **namelist, int n);
 void sync_paticommands(void);
 
 static void boot_screen(void) {
-    printf("\e[H\e[J");
-
     mkdir("/proc", 0755);
-    mkdir("/sys", 0755);
     int r_proc = mount("proc", "/proc", "proc", 0, NULL);
     int e_proc = errno;
     int proc_ok = (r_proc == 0 || e_proc == EBUSY || access("/proc/self/stat", R_OK) == 0);
-    log_status("Mounting procfs", proc_ok);
 
+    mkdir("/sys", 0755);
     int r_sys = mount("sysfs", "/sys", "sysfs", 0, NULL);
     int e_sys = errno;
     int sys_ok = (r_sys == 0 || e_sys == EBUSY || access("/sys/class", R_OK) == 0);
-    log_status("Mounting sysfs", sys_ok);
-    printf("\n");
+
+    quiet_kernel_logs();
+
+    printf("\033[H\033[J");
+    printf("\033[?25l");
+    ui_banner();
+    ui_section("System initialization");
+    log_status_err("Mounting procfs", proc_ok, e_proc);
+    log_status_err("Mounting sysfs", sys_ok, e_sys);
+
+    ui_section("Storage");
 
     mkdir("/tmp", 01777);
     mount("tmpfs", "/tmp", "tmpfs", 0, "size=16M,mode=1777");
@@ -85,13 +271,14 @@ static void boot_screen(void) {
     mkdir("/data", 0755);
     mkdir("/data/paticommands", 0755);
     int ret = mount("/dev/vda1", "/data", "ext4", 0, NULL);
+    int e_data = errno;
     if (ret == 0) {
         log_status("Mounting persistent storage", 1);
         sync_paticommands();
-    } else if (errno == EBUSY) {
+    } else if (e_data == EBUSY) {
         log_status("Mounting persistent storage", 1);
     } else {
-        log_status("Mounting persistent storage", 0);
+        log_status_err("Mounting persistent storage", 0, e_data);
     }
     char hostname_buf[256] = "sakir";
     FILE *hf = fopen("/etc/hostname", "r");
@@ -104,16 +291,16 @@ static void boot_screen(void) {
     sethostname(hostname_buf, strlen(hostname_buf));
     putenv("PATH=" DEFAULT_PATH);
 
+    mkdir("/dev/imeidata", 0755);
     mkdir("/dev/imeidata/efs_current", 0755);
     mkdir("/dev/imeidata/efs_backup", 0755);
     int r_efs1 = mount("/dev/vda2", "/dev/imeidata/efs_current", "ext4", 0, NULL);
     int e_efs1 = errno;
-    log_status("Mounting EFS active storage", r_efs1 == 0 || e_efs1 == EBUSY);
+    log_status_err("Mounting EFS active storage", r_efs1 == 0 || e_efs1 == EBUSY, e_efs1);
 
     int r_efs2 = mount("/dev/vda3", "/dev/imeidata/efs_backup", "ext4", MS_RDONLY, NULL);
     int e_efs2 = errno;
-    log_status("Mounting EFS backup storage (ro)", r_efs2 == 0 || e_efs2 == EBUSY);
-    printf("\n");
+    log_status_err("Mounting EFS backup storage (ro)", r_efs2 == 0 || e_efs2 == EBUSY, e_efs2);
 
     FILE *rf = fopen("/etc/resolv.conf", "w");
     if (rf) {
@@ -130,17 +317,18 @@ static void boot_screen(void) {
         fclose(iss);
     }
 
-    printf("PatiOS-3.0 by Mehmet Uğur Demir. Codename: Shakir\n");
-    printf("----------------------------------------\n");
-    printf("----- MAUVYD Configuration System -----\n");
-    printf("----------------------------------------\n\n");
     fflush(stdout);
-    usleep(150000);
+    usleep(120000);
 }
 
 void setup_network() {
+    ui_section("Network");
+
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
-    if (fd < 0) { perror("socket"); return; }
+    if (fd < 0) {
+        log_status("Configuring network (eth0)", 0);
+        return;
+    }
 
     struct ifreq ifr;
     memset(&ifr, 0, sizeof(ifr));
@@ -178,7 +366,8 @@ void setup_network() {
         fprintf(resolv, "nameserver 8.8.8.8\n");
         fclose(resolv);
     }
-    printf("[+]: Network aktif (10.0.2.15).\n");
+    log_status("Configuring network (eth0)", 1);
+    ui_note("address: 10.0.2.15/24  gateway: 10.0.2.2");
 }
 
 void sync_paticommands() {
@@ -414,6 +603,8 @@ void* start_control_socket(void* arg) {
 }
 
 void start_services(struct dirent **namelist, int n) {
+    ui_section("Services");
+
     for (int i = 0; i < n; i++) {
         struct dirent *entry = namelist[i];
         if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
@@ -443,8 +634,11 @@ void start_services(struct dirent **namelist, int n) {
         service_table[service_count].restart = (strcmp(restart_str, "1") == 0);
         service_table[service_count].visit_state = STATE_UNVISITED;
         service_count++;
-        if (strcmp(watch_str, "1") == 0)
-            printf("[INFO] %s Karabaş tarafından izlenecek.\n", location);
+        if (strcmp(watch_str, "1") == 0) {
+            char note[320];
+            snprintf(note, sizeof(note), "%s Karabaş tarafından izlenecek", location);
+            ui_note(note);
+        }
         free(namelist[i]);
     }
     sigemptyset(&block_mask);
@@ -455,15 +649,17 @@ void start_services(struct dirent **namelist, int n) {
 }
 
 void spawn_service(int idx) {
+    char fulldst[512];
+    snprintf(fulldst, sizeof(fulldst), "%s/%s.pcg", CONFIG_DIR, service_table[idx].name);
+    char watch_str[16] = {0};
+    pcg_read(fulldst, "watch", watch_str, sizeof(watch_str));
+    int owns_console = (strcmp(watch_str, "1") == 0);
+
     sigprocmask(SIG_BLOCK, &block_mask, &old_mask);
     pid_t pid = fork();
     if (pid == 0) {
         sigprocmask(SIG_SETMASK, &old_mask, NULL);
-        char fulldst[512];
-        snprintf(fulldst, sizeof(fulldst), "%s/%s.pcg", CONFIG_DIR, service_table[idx].name);
-        char watch_str[16] = {0};
-        pcg_read(fulldst, "watch", watch_str, sizeof(watch_str));
-        if (strcmp(watch_str, "1") == 0) {
+        if (owns_console) {
             setsid();
             int ttyfd = open("/dev/console", O_RDWR | O_NOCTTY);
             if (ttyfd < 0) ttyfd = open("/dev/ttyAMA0", O_RDWR | O_NOCTTY);
@@ -499,9 +695,8 @@ void spawn_service(int idx) {
         exit(1);
     } else if (pid > 0) {
         service_table[idx].pid = pid;
+        if (owns_console) console_owned = 1;
         sigprocmask(SIG_SETMASK, &old_mask, NULL);
-        char fulldst[512];
-        snprintf(fulldst, sizeof(fulldst), "%s/%s.pcg", CONFIG_DIR, service_table[idx].name);
         char wait_str[16] = {0};
         pcg_read(fulldst, "wait", wait_str, sizeof(wait_str));
         if (strcmp(wait_str, "1") == 0) {
@@ -523,7 +718,9 @@ int is_running(const char *name) {
 
 void resolve_and_start(int idx) {
     if (service_table[idx].visit_state == STATE_VISITING) {
-        printf("[!!!] Circular dependency at: %s\n", service_table[idx].name);
+        char msg[160];
+        snprintf(msg, sizeof(msg), "Circular dependency: %s", service_table[idx].name);
+        ui_warn(msg);
         return;
     }
     if (service_table[idx].visit_state == STATE_VISITED) return;
@@ -539,13 +736,41 @@ void resolve_and_start(int idx) {
                 usleep(50000); retries++;
             }
         } else {
-            printf("[!!!] Dependency '%s' for '%s' not found.\n",
-                   service_table[idx].depends_str, service_table[idx].name);
+            char msg[320];
+            snprintf(msg, sizeof(msg), "Dependency '%s' for '%s' not found",
+                     service_table[idx].depends_str, service_table[idx].name);
+            ui_warn(msg);
         }
     }
-    printf("[+]: Starting: %s\n", service_table[idx].name);
+
+    char label[128];
+    snprintf(label, sizeof(label), "Starting %s", service_table[idx].name);
+    ui_task_begin(label);
     spawn_service(idx);
+    ui_task_end(service_table[idx].pid > 0);
     service_table[idx].visit_state = STATE_VISITED;
+}
+
+static void ui_summary(void) {
+    int running = 0;
+    for (int i = 0; i < service_count; i++)
+        if (service_table[i].pid > 0 && kill(service_table[i].pid, 0) == 0)
+            running++;
+
+    char host[128] = "pati";
+    if (gethostname(host, sizeof(host) - 1) != 0)
+        strncpy(host, "pati", sizeof(host) - 1);
+    host[sizeof(host) - 1] = '\0';
+
+    printf("\n");
+    ui_box_rule();
+    ui_box_line("Boot complete");
+    ui_box_line("Services : %d running / %d registered", running, service_count);
+    ui_box_line("Hostname : %s", host);
+    ui_box_line("Console  : /dev/console");
+    ui_box_rule();
+    printf("\n  %smauvyd hazır.%s\n\n", C_DIM, C_RESET);
+    fflush(stdout);
 }
 
 int main() {
@@ -570,6 +795,11 @@ int main() {
         start_services(namelist, n);
         free(namelist);
     }
+
+    if (!console_owned)
+        ui_summary();
+    printf("\033[?25h");
+    fflush(stdout);
 
     while (1) {
         pause();
