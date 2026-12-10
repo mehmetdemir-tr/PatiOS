@@ -27,6 +27,7 @@ SQUASHFS_IMG := rootfs.squashfs
 INITRAMFS := initramfs.cpio.gz
 ROOTFS    := rootfs
 CMDDIR    := pati-commands
+FISHDIR := thirdparty/fish-shell/build-arm64/
 BUILDDIR  := build
 
 PURGE_CMDS ?= 1
@@ -50,7 +51,7 @@ BINS := $(CMDS:.c=)
 
 SRCST := $(sort $(wildcard $(CMDDIR)/*.turkc))
 CMDST := $(filter-out $(addprefix $(CMDDIR)/,$(SKIP_TURKC)),$(SRCST))
-BINST := $(CMDST:.turkc=)
+BINST := $(filter-out $(BINS),$(CMDST:.turkc=))
 
 PARTITIONS := \
   2048:100:data:0 \
@@ -74,7 +75,7 @@ REQUIRED_TOOLS := sfdisk dd mkfs.ext4 debugfs cpio gzip find file tune2fs e2fsck
 USER_HOME := $(shell getent passwd $${SUDO_USER:-$$USER} | cut -d: -f6)
 
 
-.PHONY: all submodules banner compile fish fish-build mbedtls coreutils curl nodes move system init initramfs recovery rootfs.squashfs toolchain teardown
+.PHONY: all submodules banner compile fish fish-build mbedtls coreutils curl nodes move system init initramfs recovery rootfs.squashfs toolchain teardown install_turkishc tools disk odin-ai clean distclean help
 
 COREUTILS_APPLETS = arch base32 base64 basename basenc cat chgrp chmod chown chroot cksum comm cp csplit cut date dd df dir dircolors dirname du echo env expand expr factor false fmt fold groups head hostid hostname id install join kill link ln logname ls mkdir mkfifo mknod mktemp more mv nice nl nohup nproc numfmt od paste pathchk pr printenv printf ptx pwd readlink realpath rm rmdir seq shred shuf sleep sort split stat sum sync tac tail tee test timeout touch tr true truncate tsort tty uname unexpand uniq unlink vdir wc whoami yes
 
@@ -92,23 +93,24 @@ install_turkishc:
 
 
 coreutils:
-	@if [ -f "$(ROOTFS)/bin/coreutils" ]; then \
-		printf "$(G)[+] Coreutils zaten kurulu, atlanıyor.$(N)\n"; \
-	else \
+	$(FAKEROOT) mkdir -p $(ROOTFS)/bin
+	if [ ! -f "$(ROOTFS)/bin/coreutils" ]; then \
 		$(CARGO_ENV) \
 		CFLAGS_aarch64_unknown_linux_musl="-std=gnu17 -Wno-incompatible-pointer-types" \
 		CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=$(CROSS) \
 		RUSTFLAGS="-C target-feature=+crt-static" \
 		cargo build --manifest-path thirdparty/coreutils/Cargo.toml --release --target aarch64-unknown-linux-musl --no-default-features --features "$(COREUTILS_APPLETS)"; \
-		mkdir -p $(ROOTFS)/bin; \
 		$(FAKEROOT) cp -f thirdparty/coreutils/target/aarch64-unknown-linux-musl/release/coreutils $(ROOTFS)/bin/coreutils; \
 		$(FAKEROOT) chmod +x $(ROOTFS)/bin/coreutils; \
-		for cmd in $(COREUTILS_APPLETS) md5sum sha1sum sha224sum sha256sum sha384sum sha512sum '['; do \
-			$(FAKEROOT) rm -f "$(ROOTFS)/bin/$$cmd"; \
-			ln -sf coreutils "$(ROOTFS)/bin/$$cmd"; \
-		done; \
-		printf "$(G)[+] Initialized coreutils.$(N)\n"; \
+		printf "$(G)[+] Coreutils derlendi.$(N)\n"; \
+	else \
+		printf "$(G)[+] Coreutils zaten kurulu, derleme atlanıyor.$(N)\n"; \
 	fi
+	for cmd in $(COREUTILS_APPLETS) md5sum sha1sum sha224sum sha256sum sha384sum sha512sum '['; do \
+		$(FAKEROOT) rm -f "$(ROOTFS)/bin/$$cmd"; \
+		ln -sf coreutils "$(ROOTFS)/bin/$$cmd"; \
+	done
+	printf "$(G)[+] Coreutils applet bağlantıları hazır.$(N)\n"
 
 all: install_turkishc toolchain submodules banner $(DISK) compile fish mbedtls coreutils curl nodes odin-ai move system init initramfs recovery rootfs.squashfs
 
@@ -271,7 +273,8 @@ $(BINS): $(CMDDIR)/%: $(CMDDIR)/%.c
 	fi
 
 fish-build:
-	if [ -f "$(CMDDIR)/shell" ]; then \
+	if [ -f "$(FISHDIR)/fish" ]; then \
+		cp $(FISHDIR)/fish rootfs/bin/shell
 		printf "$(G)[+] fish zaten derlenmiş, atlanıyor.$(N)\n"; \
 	else \
 		printf "$(G)[*] Compiling fish-shell..$(N)\n"; \
@@ -410,6 +413,7 @@ nodes:
 	      $(ROOTFS)/dev/ttyAMA0 $(ROOTFS)/dev/console $(ROOTFS)/dev/null
 	$(FAKEROOT) mkdir  -p $(ROOTFS)/dev/imeidata
 	$(FAKEROOT) mknod $(ROOTFS)/dev/vda b 254 0
+	$(FAKEROOT) mknod $(ROOTFS)/dev/vdb b 254 0
 	for i in $$(seq 1 9); do $(FAKEROOT) mknod $(ROOTFS)/dev/vda$$i b 254 "$$i"; done
 	$(FAKEROOT) mknod $(ROOTFS)/dev/fb0 c 29 0
 	$(FAKEROOT) chmod 666 $(ROOTFS)/dev/fb0
@@ -459,6 +463,10 @@ move:
 	printf 'export TERM=xterm-256color\nexport HOME=/root\n' > $(ROOTFS)/etc/profile
 	printf 'root:x:0:0:root:/root:/bin/shell\n' > $(ROOTFS)/etc/passwd
 	printf 'pati\n' > $(ROOTFS)/etc/hostname
+	if [ -f odin-ai.key ]; then \
+		printf 'ODIN_GEMINI_KEY=%s\n' "$$(cat odin-ai.key)" > $(ROOTFS)/etc/odin-ai.conf; \
+		printf "$(G)[+] Odin AI anahtarı -> $(ROOTFS)/etc/odin-ai.conf$(N)\n"; \
+	fi
 	printf 'NAME="PatiOS"\nVERSION="3.0 (Watermelon)"\nID=patios\nID_LIKE=linux\nVERSION_ID="3.0"\nPRETTY_NAME="PatiOS 3.0 (Watermelon)"\nVARIANT="IoT"\nVARIANT_ID=iot\nHOME_URL="https://github.com/mehmetdemir-tr/PatiOS"\nSUPPORT_URL="https://github.com/mehmetdemir-tr/PatiOS/issues"\nBUG_REPORT_URL="https://github.com/mehmetdemir-tr/PatiOS/issues"\nCPE_NAME="cpe:/o:patios:patios:3.0"\nLOGO=patios\n' > $(ROOTFS)/etc/os-release
 	printf 'PatiOS 3.0 (Watermelon)\n' > $(ROOTFS)/etc/issue
 	printf '127.0.0.1\tlocalhost pati\n::1\tlocalhost\n' > $(ROOTFS)/etc/hosts
@@ -468,7 +476,7 @@ move:
 	$(FAKEROOT) cp -f pati-config/config.fish $(ROOTFS)/etc/fish/config.fish
 	$(FAKEROOT) chmod -R +x $(ROOTFS)/pcg-startup $(ROOTFS)/bin $(ROOTFS)/lib/paticommands $(ROOTFS)/sbin
 
-system: tools $(DISK)
+system: tools move $(DISK)
 	printf "$(G)[*] System partition oluşturuluyor...$(N)\n"
 	tmpdir="$$(mktemp -d /tmp/pati-system-dir-XXXXXX)"
 	img="$$(mktemp /tmp/pati-system-XXXXXX)"
@@ -576,13 +584,3 @@ help:
 	printf "  $(G)%-12s$(N) = %s\n" "DISK" "$(DISK)"
 	printf "  $(G)%-12s$(N) = %s\n" "CROSS" "$(CROSS)"
 	printf "\n$(Y)f.e:  sudo make   |   sudo make disk   |   sudo make PURGE_CMDS=0 all$(N)\n"
-
-teardown:
-	printf "$(G)[*] Tüm derleme çıktıları ve kurulumlar sıfırlanıyor...$(N)\n"
-	$(FAKEROOT) rm -rf thirdparty/coreutils/build-arm64 thirdparty/coreutils/target
-	$(FAKEROOT) rm -rf thirdparty/fish-shell/build-arm64
-	$(FAKEROOT) rm -rf thirdparty/mbedtls/build-arm64 thirdparty/mbedtls/install
-	$(FAKEROOT) rm -rf thirdparty/curl/build-arm64
-	$(FAKEROOT) rm -f $(ROOTFS)/bin/coreutils $(ROOTFS)/bin/curl $(ROOTFS)/bin/fish $(ROOTFS)/bin/g++
-	$(FAKEROOT) rm -f $(CMDDIR)/shell $(CMDDIR)/coreutils
-	printf "$(G)[+] Tüm derleme çıktıları silindi. Sıfırdan derlemek için: sudo make$(N)\n"
