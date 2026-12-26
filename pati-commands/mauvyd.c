@@ -50,9 +50,6 @@ static int open_fb0(int flags) {
 
 static int fb_cols(void) {
     int x = 0, y = 0;
-    /* Prefer FBIOGET_VSCREENINFO: on MTK fb0 (1080x2400 AMOLED) xres is the
-     * real display width, while virtual_size may report a larger virtual
-     * buffer. fbcon uses an 8x16 font, so each column is 8 pixels wide. */
     int fd = open_fb0(O_RDWR);
     if (fd >= 0) {
         struct fb_var_screeninfo vi;
@@ -75,8 +72,6 @@ static int fb_cols(void) {
     return cols;
 }
 
-/* MediaTek command-mode AMOLED panels need an explicit pan-display to push
- * framebuffer memory to the panel; fbcon does not do that per character. */
 static void fb_refresh_once(void) {
     int fd = open_fb0(O_RDWR);
     if (fd < 0) return;
@@ -103,20 +98,23 @@ static void *fb_refresh_thread(void *arg) {
 }
 
 static int open_console_tty(void) {
-    int fd = open("/dev/tty1", O_RDWR | O_NOCTTY);
+    int fd = open("/dev/tty", O_RDWR | O_NOCTTY);
+    if (fd < 0) fd = open("/dev/tty1", O_RDWR | O_NOCTTY);
     if (fd < 0) fd = open("/dev/tty0", O_RDWR | O_NOCTTY);
-    if (fd < 0) fd = open("/dev/tty", O_RDWR | O_NOCTTY);
     if (fd < 0) fd = open("/dev/console", O_RDWR | O_NOCTTY);
     if (fd < 0) fd = open("/dev/ttyAMA0", O_RDWR | O_NOCTTY);
     return fd;
 }
 
 static void attach_console_tty(void) {
+    if (isatty(STDIN_FILENO)) {
+        dup2(STDIN_FILENO, STDOUT_FILENO);
+        dup2(STDIN_FILENO, STDERR_FILENO);
+        return;
+    }
     setsid();
     int ttyfd = open_console_tty();
     if (ttyfd >= 0) {
-        /* Steal VT1 from mauvyd's session so fish gets /dev/tty
-         * and job control on the framebuffer console. */
         if (ioctl(ttyfd, TIOCSCTTY, 1) != 0)
             ioctl(ttyfd, TIOCSCTTY, 0);
         dup2(ttyfd, STDIN_FILENO);
