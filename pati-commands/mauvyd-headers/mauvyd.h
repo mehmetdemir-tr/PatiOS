@@ -17,6 +17,7 @@ typedef struct {
     char args_str[512];
     char depends_str[256];
     int restart;
+    int watch;
     VisitState visit_state;
 } Service;
 

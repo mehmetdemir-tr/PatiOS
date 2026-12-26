@@ -18,6 +18,7 @@
 #include <errno.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <linux/fb.h>
 #include <pthread.h>
 
 #include "mauvyd-headers/mauvyd.h"
@@ -41,14 +42,88 @@ static int ui_forced_cols(void) {
     return (c > 0 && c < 1000) ? c : 0;
 }
 
+static int open_fb0(int flags) {
+    int fd = open("/dev/fb0", flags);
+    if (fd < 0) fd = open("/dev/graphics/fb0", flags);
+    return fd;
+}
+
 static int fb_cols(void) {
-    FILE *f = fopen("/sys/class/graphics/fb0/virtual_size", "r");
-    if (!f) return 0;
     int x = 0, y = 0;
-    int n = fscanf(f, "%d,%d", &x, &y);
-    fclose(f);
-    if (n != 2 || x <= 0) return 0;
-    return x / 8;
+    /* Prefer FBIOGET_VSCREENINFO: on MTK fb0 (1080x2400 AMOLED) xres is the
+     * real display width, while virtual_size may report a larger virtual
+     * buffer. fbcon uses an 8x16 font, so each column is 8 pixels wide. */
+    int fd = open_fb0(O_RDWR);
+    if (fd >= 0) {
+        struct fb_var_screeninfo vi;
+        memset(&vi, 0, sizeof(vi));
+        if (ioctl(fd, FBIOGET_VSCREENINFO, &vi) == 0 && vi.xres > 0)
+            x = (int)vi.xres;
+        close(fd);
+    }
+    if (x <= 0) {
+        FILE *f = fopen("/sys/class/graphics/fb0/virtual_size", "r");
+        if (f) {
+            if (fscanf(f, "%d,%d", &x, &y) != 2) x = 0;
+            fclose(f);
+        }
+    }
+    if (x <= 0) return 0;
+    int cols = x / 8;
+    if (cols < 20) return 0;
+    if (cols > 500) cols = 500;
+    return cols;
+}
+
+/* MediaTek command-mode AMOLED panels need an explicit pan-display to push
+ * framebuffer memory to the panel; fbcon does not do that per character. */
+static void fb_refresh_once(void) {
+    int fd = open_fb0(O_RDWR);
+    if (fd < 0) return;
+    struct fb_var_screeninfo vi;
+    memset(&vi, 0, sizeof(vi));
+    if (ioctl(fd, FBIOGET_VSCREENINFO, &vi) == 0)
+        ioctl(fd, FBIOPAN_DISPLAY, &vi);
+    close(fd);
+}
+
+static void *fb_refresh_thread(void *arg) {
+    (void)arg;
+    int fd = open_fb0(O_RDWR);
+    if (fd < 0) return NULL;
+    for (;;) {
+        struct fb_var_screeninfo vi;
+        memset(&vi, 0, sizeof(vi));
+        if (ioctl(fd, FBIOGET_VSCREENINFO, &vi) == 0)
+            ioctl(fd, FBIOPAN_DISPLAY, &vi);
+        usleep(120000);
+    }
+    close(fd);
+    return NULL;
+}
+
+static int open_console_tty(void) {
+    int fd = open("/dev/tty1", O_RDWR | O_NOCTTY);
+    if (fd < 0) fd = open("/dev/tty0", O_RDWR | O_NOCTTY);
+    if (fd < 0) fd = open("/dev/tty", O_RDWR | O_NOCTTY);
+    if (fd < 0) fd = open("/dev/console", O_RDWR | O_NOCTTY);
+    if (fd < 0) fd = open("/dev/ttyAMA0", O_RDWR | O_NOCTTY);
+    return fd;
+}
+
+static void attach_console_tty(void) {
+    setsid();
+    int ttyfd = open_console_tty();
+    if (ttyfd >= 0) {
+        /* Steal VT1 from mauvyd's session so fish gets /dev/tty
+         * and job control on the framebuffer console. */
+        if (ioctl(ttyfd, TIOCSCTTY, 1) != 0)
+            ioctl(ttyfd, TIOCSCTTY, 0);
+        dup2(ttyfd, STDIN_FILENO);
+        dup2(ttyfd, STDOUT_FILENO);
+        dup2(ttyfd, STDERR_FILENO);
+        if (ttyfd > 2) close(ttyfd);
+    }
 }
 
 static int term_cols(void) {
@@ -175,6 +250,7 @@ static void ui_task_end(int ok) {
     else
         printf("%s[ FAIL ]%s\n", C_RED, C_RESET);
     fflush(stdout);
+    fb_refresh_once();
 }
 
 static void log_status(const char *msg, int ok) {
@@ -318,6 +394,7 @@ static void boot_screen(void) {
     }
 
     fflush(stdout);
+    fb_refresh_once();
     usleep(120000);
 }
 
@@ -405,6 +482,9 @@ void sigchld_handler(int sig) {
                 sleep(1);
                 pid_t new_pid = fork();
                 if (new_pid == 0) {
+                    if (service_table[i].watch) {
+                        attach_console_tty();
+                    }
                     char *argv[32] = {0};
                     argv[0] = service_table[i].location;
                     char tmp[512];
@@ -632,6 +712,7 @@ void start_services(struct dirent **namelist, int n) {
         strncpy(service_table[service_count].args_str, args_str, 511);
         strncpy(service_table[service_count].depends_str, depends_str, 255);
         service_table[service_count].restart = (strcmp(restart_str, "1") == 0);
+        service_table[service_count].watch = (strcmp(watch_str, "1") == 0);
         service_table[service_count].visit_state = STATE_UNVISITED;
         service_count++;
         if (strcmp(watch_str, "1") == 0) {
@@ -651,25 +732,14 @@ void start_services(struct dirent **namelist, int n) {
 void spawn_service(int idx) {
     char fulldst[512];
     snprintf(fulldst, sizeof(fulldst), "%s/%s.pcg", CONFIG_DIR, service_table[idx].name);
-    char watch_str[16] = {0};
-    pcg_read(fulldst, "watch", watch_str, sizeof(watch_str));
-    int owns_console = (strcmp(watch_str, "1") == 0);
+    int owns_console = service_table[idx].watch;
 
     sigprocmask(SIG_BLOCK, &block_mask, &old_mask);
     pid_t pid = fork();
     if (pid == 0) {
         sigprocmask(SIG_SETMASK, &old_mask, NULL);
         if (owns_console) {
-            setsid();
-            int ttyfd = open("/dev/console", O_RDWR | O_NOCTTY);
-            if (ttyfd < 0) ttyfd = open("/dev/ttyAMA0", O_RDWR | O_NOCTTY);
-            if (ttyfd >= 0) {
-                ioctl(ttyfd, TIOCSCTTY, 0);
-                dup2(ttyfd, STDIN_FILENO);
-                dup2(ttyfd, STDOUT_FILENO);
-                dup2(ttyfd, STDERR_FILENO);
-                if (ttyfd > 2) close(ttyfd);
-            }
+            attach_console_tty();
         } else {
             char logpath[256];
             snprintf(logpath, sizeof(logpath), "/tmp/%s.log", service_table[idx].name);
@@ -767,15 +837,20 @@ static void ui_summary(void) {
     ui_box_line("Boot complete");
     ui_box_line("Services : %d running / %d registered", running, service_count);
     ui_box_line("Hostname : %s", host);
-    ui_box_line("Console  : /dev/console");
+    ui_box_line("Console  : /dev/tty1 (fbcon)");
     ui_box_rule();
     printf("\n  %smauvyd hazır.%s\n\n", C_DIM, C_RESET);
     fflush(stdout);
+    fb_refresh_once();
 }
 
 int main() {
     struct dirent **namelist;
     int n = scandir(CONFIG_DIR, &namelist, NULL, alphasort);
+
+    pthread_t fb_thread;
+    if (pthread_create(&fb_thread, NULL, fb_refresh_thread, NULL) == 0)
+        pthread_detach(fb_thread);
 
     boot_screen();
 
@@ -800,6 +875,7 @@ int main() {
         ui_summary();
     printf("\033[?25h");
     fflush(stdout);
+    fb_refresh_once();
 
     while (1) {
         pause();

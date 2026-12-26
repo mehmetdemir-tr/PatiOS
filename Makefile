@@ -36,7 +36,7 @@ CFLAGS := -static -Os -fstack-protector-strong -Wall
 
 SAVE_C := recovery.c mkfs.c tar.c
 
-SKIP_C := init.c recovery.c shell.c bakkal_amca.c
+SKIP_C := init.c recovery.c shell.c bakkal_amca.c patiphone.c
 
 ODIN_AI_SRC := $(CMDDIR)/odin-ai.turkc
 ODIN_AI_BIN := odin-ai
@@ -489,10 +489,10 @@ system: tools move $(DISK)
 	dd if="$$img" of="$(DISK)" bs=1M seek=$(SYSTEM_SEEK) count=$(SYSTEM_MB) conv=notrunc status=none
 	printf "$(G)[+] System partition diske yazıldı.$(N)\n"
 
-$(ROOTFS)/init: $(CMDDIR)/bakkal_amca.c
-	printf "$(G)[*] Bakkal Amca (initrd) derleniyor...$(N)\n"
+$(ROOTFS)/init: $(CMDDIR)/patiphone.c
+	printf "$(G)[*] initrd derleniyor...$(N)\n"
 	$(CROSS) -static "$<" -o "$@"
-	printf "$(G)[+] Bakkal Amca hazır -> %s$(N)\n" "$@"
+	printf "$(G)[+] initrd hazır -> %s$(N)\n" "$@"
 
 init: $(ROOTFS)/init
 

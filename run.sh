@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 KERNEL=PatiKernel
-KERNEL_FB=Pati21-Kernel-Snapdragon
+KERNEL_FB=PatiKernel
 INITRD=initramfs.cpio.gz
 DISK=pati_disk.img
 BOOTMODE=""
