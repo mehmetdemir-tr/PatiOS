@@ -75,7 +75,7 @@ REQUIRED_TOOLS := sfdisk dd mkfs.ext4 debugfs cpio gzip find file tune2fs e2fsck
 USER_HOME := $(shell getent passwd $${SUDO_USER:-$$USER} | cut -d: -f6)
 
 
-.PHONY: all submodules banner compile fish fish-build mbedtls coreutils curl nodes move system init initramfs recovery rootfs.squashfs toolchain teardown install_turkishc tools disk odin-ai clean distclean help
+.PHONY: all submodules banner compile fish fish-build mbedtls coreutils curl nodes move system init initramfs launcher build_ramdisk recovery rootfs.squashfs toolchain teardown install_turkishc tools disk odin-ai clean distclean help
 
 COREUTILS_APPLETS = arch base32 base64 basename basenc cat chgrp chmod chown chroot cksum comm cp csplit cut date dd df dir dircolors dirname du echo env expand expr factor false fmt fold groups head hostid hostname id install join kill link ln logname ls mkdir mkfifo mknod mktemp more mv nice nl nohup nproc numfmt od paste pathchk pr printenv printf ptx pwd readlink realpath rm rmdir seq shred shuf sleep sort split stat sum sync tac tail tee test timeout touch tr true truncate tsort tty uname unexpand uniq unlink vdir wc whoami yes
 
@@ -531,6 +531,22 @@ initramfs: $(ROOTFS)/init
 	cd $(BUILDDIR)/initramfs-root && $(FAKEROOT) sh -c "find . | cpio -o -H newc | gzip > ../../$(INITRAMFS)"
 	printf "$(G)[+] %s hazır.$(N)\n" "$(INITRAMFS)"
 
+launcher:
+	$(CARGO_ENV) RUSTFLAGS="-C target-feature=+crt-static" RUST_FONTCONFIG_DLOPEN=1 CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=$(CROSS) cargo build --release --manifest-path rust-core/launcher/Cargo.toml --target aarch64-unknown-linux-musl
+	sudo install -m 755 rust-core/launcher/target/aarch64-unknown-linux-musl/release/launcher $(ROOTFS)/bin/launcher
+
+build_ramdisk: launcher
+	$(CROSS) $(CFLAGS) -o /tmp/patios_init $(CMDDIR)/patiphone.c
+	$(CROSS) $(CFLAGS) -I $(CMDDIR)/mauvyd-headers -o /tmp/patios_mauvyd $(CMDDIR)/mauvyd.c $(CMDDIR)/mauvyd-headers/pcg.c
+	sudo install -m 755 /tmp/patios_init $(ROOTFS)/init
+	sudo install -m 755 /tmp/patios_mauvyd $(ROOTFS)/sbin/init
+	sudo ln -sf shell $(ROOTFS)/bin/fish
+	printf 'location = /bin/shell\nwait = 0\nrestart = 1\nwatch = 1\n' | sudo tee $(ROOTFS)/etc/mauvyd/shell.pcg >/dev/null
+	sudo chmod 644 $(ROOTFS)/etc/mauvyd/shell.pcg
+	cd $(ROOTFS) && sudo find . -print0 | cpio --null -o -H newc --owner=0:0 2>/dev/null | gzip -9 > /mnt/c/Users/b/Desktop/patios_ramdisk.cpio.gz
+	rm -f /mnt/c/Users/b/Desktop/patios_boot.img
+	ls -lh /mnt/c/Users/b/Desktop/patios_ramdisk.cpio.gz
+
 
 rootfs.squashfs: move $(ROOTFS)/init
 	printf "$(G)[*] SquashFS kök dosya sistemi oluşturuluyor...$(N)\n"
@@ -576,6 +592,8 @@ help:
 	printf "  $(G)%-12s$(N) compile init\n"                                 "init"
 	printf "  $(G)%-12s$(N) recovery partition (vda6)\n"                        "recovery"
 	printf "  $(G)%-12s$(N) create initramfs.cpio.gz file\n"                           "initramfs"
+	printf "  $(G)%-12s$(N) build Slint launcher\n"                               "launcher"
+	printf "  $(G)%-12s$(N) build phone ramdisk to Desktop\n"                      "build_ramdisk"
 	printf "  $(G)%-12s$(N) Clean the rootfs (aka. Mr. Cleaner)\n"                                "clean"
 	printf "  $(G)%-12s$(N) delete initramfs image and disk\n"      "distclean"
 	printf "  $(G)%-12s$(N) reset all builds and installations\n"  "teardown"
